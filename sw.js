@@ -1,7 +1,7 @@
-const prefix='lk-live-'+self.registration.scope+'-',cache=prefix+'4.1';
+const prefix='lk-live-'+self.registration.scope+'-',cache=prefix+'4.2';
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const c=await caches.open(cache);
- await c.addAll(['./','./index.html','./app.js?v=41','./manifest.json','./icon.png','./icon512.png'].map(url=>new Request(new URL(url,self.registration.scope),{cache:'reload'})));
+ await c.addAll(['./','./index.html','./app.js?v=42','./manifest.json','./icon.png','./icon512.png'].map(url=>new Request(new URL(url,self.registration.scope),{cache:'reload'})));
  await self.skipWaiting();
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{

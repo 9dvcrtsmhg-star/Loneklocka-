@@ -74,7 +74,7 @@ async function derive(pass,salt){
 }
 async function seal(value){
  const iv=bytes(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},secret,encode.encode(JSON.stringify(value)));
- return JSON.stringify({lk:4,salt:b64(salt),iv:b64(iv),cipher:b64(new Uint8Array(cipher))})
+ return JSON.stringify({lk:4,phone:vault===mobile?phoneId:undefined,salt:b64(salt),iv:b64(iv),cipher:b64(new Uint8Array(cipher))})
 }
 async function readPacket(p,k){
  check(p.lk===4);
@@ -99,6 +99,85 @@ function save(){
  return true
  }catch(e){notice(e.message);s=migrate(JSON.parse(raw));rebuild();return false}
 }
+const mobile='lk-private-4-phone',waiting=mobile+'-setup';
+let phoneId=null;
+function phoneUI(){
+ const active=localStorage.getItem(mobile)!==null,setup=!!localStorage.getItem(waiting);
+ $('phone').textContent=active?'Logga in med telefonen':setup?'Bekräfta med telefonen':'Skapa telefonprofil';
+ $('phoneInfo').textContent=active?'Använd din sparade nyckel med Face ID eller mobilkod.':setup?'Bekräfta nyckeln för att öppna en ny tom profil.':'Godkänn med Face ID eller mobilkod. Du får en tom profil på den här enheten. Tidigare profiler finns kvar.';
+ $('retryKey').hidden=active||!setup;
+ $('phoneCopy').hidden=!active;
+}
+function phoneBusy(on){
+ for(const id of ['phone','retryKey','phoneCopy','enter','switchProfile','saveLocked'])$(id).disabled=on
+}
+function phoneChallenge(){return bytes(32)}
+async function phoneKey(id,input){
+ const cred=await navigator.credentials.get({publicKey:{
+  challenge:phoneChallenge(),timeout:90000,userVerification:'required',
+  allowCredentials:[{type:'public-key',id:un64(id)}],extensions:{prf:{eval:{first:input}}}
+ }});
+ check(cred&&b64(new Uint8Array(cred.rawId))===id);
+ const output=cred.getClientExtensionResults().prf?.results?.first;
+ if(!output||output.byteLength!==32)throw Error('prf');
+ return crypto.subtle.importKey('raw',output,'AES-GCM',false,['encrypt','decrypt'])
+}
+$('retryKey').onclick=()=>{
+ if(!localStorage.getItem(mobile)&&confirm('Avbryt den ofärdiga registreringen? Ingen sparad profil tas bort.')){
+ localStorage.removeItem(waiting);phoneUI()
+ }
+};
+$('phoneCopy').onclick=()=>{
+ const box=localStorage.getItem(mobile);if(box)download('Loneklocka-telefon-'+dk(Date.now())+'.json',box,'application/json')
+};
+$('phone').onclick=async()=>{
+ if(opened||$('phone').disabled)return;
+ phoneBusy(true);$('phoneStatus').textContent='';
+ const prior=vault,before=packet;
+ try{
+ if(!window.PublicKeyCredential||!navigator.credentials||!window.isSecureContext)throw Error('prf');
+ const saved=localStorage.getItem(mobile),setup=localStorage.getItem(waiting);
+ if(saved===null&&!setup){
+ const id=bytes(32),label='Löneklocka '+Array.from(id.slice(0,4),b=>b.toString(16).padStart(2,'0')).join('');
+ const created=await navigator.credentials.create({publicKey:{
+  challenge:phoneChallenge(),rp:{name:'Löneklocka LIVE'},user:{id,name:label,displayName:label},
+  pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+  authenticatorSelection:{authenticatorAttachment:'platform',residentKey:'required',userVerification:'required'},
+  timeout:90000,attestation:'none',extensions:{prf:{}}
+ }});
+ check(created&&created.rawId.byteLength>0);
+ if(created.getClientExtensionResults().prf?.enabled===false)throw Error('prf');
+ check(!localStorage.getItem(mobile)&&!localStorage.getItem(waiting));
+ localStorage.setItem(waiting,JSON.stringify({phone:b64(new Uint8Array(created.rawId)),salt:b64(bytes(32))}));
+ phoneUI();return
+ }
+ const meta=JSON.parse(saved??setup),input=un64(meta.salt);
+ check(input.length===32&&typeof meta.phone==='string');
+ const k=await phoneKey(meta.phone,input);
+ check(localStorage.getItem(mobile)===saved&&localStorage.getItem(waiting)===setup);
+ const state=saved!==null?await readPacket(meta,k):null;
+ if(saved!==null)check(state&&typeof state.current==='string');
+ s=state?migrate(JSON.parse(state.current)):blank();
+ vault=mobile;packet=saved;phoneId=meta.phone;secret=k;salt=input;
+ undoValue=state?.undo??null;archive=state?.archive??null;
+ if(saved===null){
+ const box=await seal({current:data(),undo:null,archive:null});
+ check((await readPacket(JSON.parse(box),secret)).current===data());
+ check(localStorage.getItem(waiting)===setup);commit(box);localStorage.removeItem(waiting)
+ }
+ check(packet===localStorage.getItem(mobile));
+ $('pass').value=$('again').value='';
+ lastTouch=Date.now();raw=data();startApp();opened=true;
+ $('gate').hidden=true;$('inside').hidden=false;
+ $('lock').textContent='Lås telefonprofil';
+ if(!s.base)notice('Telefonprofilen är öppen. Fyll i dina lönevillkor under Inställningar eller importera en kopia där.')
+ }catch(err){
+ vault=prior;packet=before;secret=null;phoneId=null;
+ $('phoneStatus').textContent=err.message==='prf'?'Den här nyckeln saknar stöd för kryptering. Prova Apples Lösenord eller använd lösenfras.':err.name==='NotAllowedError'?'Bekräftelsen avbröts eller rätt nyckel saknas. Prova igen.':'Kunde inte öppna telefonprofilen. Ladda om och kontrollera att rätt nyckel är vald.';
+ phoneUI()
+ }finally{phoneBusy(false)}
+};
+
 const sources=[key,old,previous],legacy=()=>sources.map(k=>vault===original?localStorage.getItem(k):null);
 function showPasswords(){
  const type=$('showPass').checked?'text':'password';
@@ -118,6 +197,7 @@ $('saveLocked').onclick=()=>{
  $('problem').textContent='Kontrollera att kopian sparats i Filer. Du behöver profilens lösenfras för att läsa den.'
 };
 function gate(){
+ phoneUI();
  packet=localStorage.getItem(vault);
  const alt=vault===second,hasSecond=!!localStorage.getItem(second);
  $('options').hidden=!packet&&!alt&&!hasSecond;
@@ -136,7 +216,7 @@ function gate(){
 async function unlock(){
  if($('enter').disabled||opened)return;
  let decoded=false;
- $('switchProfile').disabled=true;
+ phoneBusy(true);
  $('enter').disabled=true;$('problem').textContent='';
  try{
  const pass=$('pass').value;
@@ -169,7 +249,7 @@ async function unlock(){
  if(!s.base)notice('Ange lön, OB, skatt och övriga villkor i Inställningar innan du räknar.');
  if(legacy().some(Boolean))notice('Äldre okrypterade uppgifter finns kvar. Stäng äldre versioner och kontrollera historiken.');
  }catch(e){$('problem').textContent=decoded?'Lösenfrasen stämmer men appen kunde inte läsa historiken. Spara en krypterad kopia och ladda om.':packet?'Kunde inte öppna. Kontrollera lösenfrasen och ladda om vid behov.':'Kunde inte flytta uppgifterna. Kontrollera lagring och andra flikar.'}
- finally{$('enter').disabled=false;$('switchProfile').disabled=false}
+ finally{phoneBusy(false)}
 }
 function startApp(){
 rebuild();
@@ -317,7 +397,7 @@ $('csv').onclick=()=>{if(!confirm('CSV-filen innehåller okrypterade uppgifter. 
 };
 $('backup').onclick=()=>{
  if(busy||locked||packet!==localStorage.getItem(vault))return alert('Vänta tills allt är sparat och kontrollera andra flikar.');
- download('Loneklocka-'+current+'.json',packet,'application/json');$('last').textContent='Spara filen i Filer. Du behöver din lösenfras för att öppna den.'
+ download('Loneklocka-'+current+'.json',packet,'application/json');$('last').textContent=vault===mobile?'Spara filen i Filer. Behåll även telefonens inloggningsnyckel.':'Spara filen i Filer. Du behöver din lösenfras för att öppna den.'
 };
 async function restore(value,extra=archive){
  let v=migrate(JSON.parse(value));
@@ -327,9 +407,9 @@ async function restore(value,extra=archive){
 $('restore').onchange=async e=>{try{
  let f=e.target.files[0];if(!f)return;check(f.size<50000000);let t=await f.text(),p=JSON.parse(t);
  if(p.lk===4){
- const k=await derive($('copyPass').value,un64(p.salt)),v=await readPacket(p,k);await restore(v.current,v.archive)
+ const k=p.phone?await phoneKey(p.phone,un64(p.salt)):await derive($('copyPass').value,un64(p.salt)),v=await readPacket(p,k);await restore(v.current,v.archive)
  }else await restore(t)
- }catch{alert('Kontrollera filen och kopians lösenfras.')}finally{e.target.value='';$('copyPass').value=''}};
+ }catch{alert('Kontrollera filen och kopians lösenfras eller inloggningsnyckel.')}finally{e.target.value='';$('copyPass').value=''}};
 $('undo').onclick=()=>undoValue?restore(undoValue).catch(()=>alert('Kunde inte återställa.')):alert('Ingen tidigare sparning ännu.');
 $('legacy').hidden=!archive;
 $('legacy').onclick=()=>restore(archive).catch(()=>alert('Kunde inte läsa tidigare version.'));
@@ -445,7 +525,7 @@ async function lockApp(){
  $('inside').hidden=true;opened=false;await pending;location.reload()
 }
 $('enter').onclick=unlock;
-$('gate').onkeydown=e=>{if(e.key==='Enter'&&!$('enter').disabled)unlock()};
+$('gate').onkeydown=e=>{if(e.key==='Enter'&&['pass','again'].includes(e.target.id)&&!$('enter').disabled)unlock()};
 $('lock').onclick=lockApp;
 let lastTouch=Date.now(),hiddenSince=null;
 function timeoutCheck(){if(opened&&(Date.now()-lastTouch>=300000||(hiddenSince&&Date.now()-hiddenSince>=60000)))lockApp()}
