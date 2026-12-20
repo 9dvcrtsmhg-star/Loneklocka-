@@ -1,4 +1,4 @@
-const $=id=>document.getElementById(id),defaults={saflo:false,atkPct:0,holidayPct:0,atkTravel:false,holidayTravel:false,base:0,premium:0,shift:0,ob1:0,ob2:0,ob3:0,obstart:'18:00',obend:'06:00',tax:0,free:0,taxcar:0,unitrate:0,goal:0,share:0,amstart:'08:00',amend:'17:00',pmstart:'14:00',pmend:'22:00',breakmins:30,futuremiles:0,futurecar:false,futureunits:0,days:{},segments:[],breaks:[],active:null,paused:null};const num=v=>Math.max(0,Number(v)||0),kr=(v,d=0)=>v.toLocaleString('sv-SE',{minimumFractionDigits:d,maximumFractionDigits:d})+' kr',h=ms=>ms/3600000,fmt=ms=>Math.floor(h(ms))+'h '+Math.floor(ms/60000%60)+'m',timer=ms=>[Math.floor(h(ms)),Math.floor(ms/60000%60),Math.floor(ms/1000%60)].map(v=>String(v).padStart(2,'0')).join(':'),base=()=>s.base*(1+s.shift/100)+s.premium,net=v=>v*(1-s.tax/100),line=(a,b)=>`<div class="line"><span>${a}</span><strong>${b}</strong></div>`,tile=(a,b)=>`<div class="tile"><div class="sub">${a}</div><div class="value">${b}</div></div>`;
+const $=id=>document.getElementById(id),defaults={lockDelay:30,saflo:false,atkPct:0,holidayPct:0,atkTravel:false,holidayTravel:false,base:0,premium:0,shift:0,ob1:0,ob2:0,ob3:0,obstart:'18:00',obend:'06:00',tax:0,free:0,taxcar:0,unitrate:0,goal:0,share:0,amstart:'08:00',amend:'17:00',pmstart:'14:00',pmend:'22:00',breakmins:30,futuremiles:0,futurecar:false,futureunits:0,days:{},segments:[],breaks:[],active:null,paused:null};const num=v=>Math.max(0,Number(v)||0),kr=(v,d=0)=>v.toLocaleString('sv-SE',{minimumFractionDigits:d,maximumFractionDigits:d})+' kr',h=ms=>ms/3600000,fmt=ms=>Math.floor(h(ms))+'h '+Math.floor(ms/60000%60)+'m',timer=ms=>[Math.floor(h(ms)),Math.floor(ms/60000%60),Math.floor(ms/1000%60)].map(v=>String(v).padStart(2,'0')).join(':'),base=()=>s.base*(1+s.shift/100)+s.premium,net=v=>v*(1-s.tax/100),line=(a,b)=>`<div class="line"><span>${a}</span><strong>${b}</strong></div>`,tile=(a,b)=>`<div class="tile"><div class="sub">${a}</div><div class="value">${b}</div></div>`;
 const df=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),parts=t=>Object.fromEntries(df.formatToParts(new Date(t)).map(x=>[x.type,x.value])),dk=t=>{let p=parts(t);return p.year+'-'+p.month+'-'+p.day},next=d=>new Date(Date.parse(d+'T12:00Z')+86400000).toISOString().slice(0,10);const memo=new Map();function stamp(d,time){let key=d+time;if(memo.has(key))return memo.get(key);let w=Date.parse(d+'T'+time+':00Z'),t=w;if(!Number.isFinite(t))return NaN;for(let i=0;i<3;i++){let p=parts(t);t+=w-Date.parse(p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':00Z')}memo.set(key,t);return t}const mins=t=>{let a=t.split(':').map(Number);return a[0]*60+a[1]};function weekdayob(m){let a=mins(s.obstart),b=mins(s.obend);return a>b?m>=a||m<b:m>=a&&m<b}function easter(y){let a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),v=h+l-7*m+114;return Date.UTC(y,Math.floor(v/31)-1,v%31+1)}function holiday(d){let md=d.slice(5),t=Date.parse(d+'T00:00Z'),day=new Date(t).getUTCDay();return ['01-01','01-06','05-01','06-06','12-25','12-26'].includes(md)||[-2,0,1,39,49].some(n=>t===easter(+d.slice(0,4))+n*86400000)||day===6&&((md>='06-20'&&md<='06-26')||(md>='10-31'&&md<='11-06'))}function type(t){let p=parts(t),d=dk(t),day=new Date(d+'T12:00Z').getUTCDay();return day===0||holiday(d)?3:day===6?2:weekdayob(+p.hour*60+ +p.minute)?1:0}function calc(segs,prefix){let r={ms:0,obms:0,ob:0,gross:0};for(let [a,end] of segs){if(prefix&& !dk(a).startsWith(prefix)&&!dk(end).startsWith(prefix)&& (dk(a).slice(0,prefix.length)>prefix||dk(end).slice(0,prefix.length)<prefix))continue;while(a<end){let d=dk(a),b=Math.min(end,stamp(next(d),'00:00'),...[stamp(d,s.obstart),stamp(d,s.obend)].filter(x=>x>a));if(!(b>a))b=Math.min(end,a+60000);if(d.startsWith(prefix)){let ms=b-a,k=type(a),o=k?s['ob'+k]:0;r.ms+=ms;if(k)r.obms+=ms;r.ob+=h(ms)*o;r.gross+=h(ms)*(base()+o)}a=b}}return r}function extras(prefix){let r={free:0,car:0,travel:0};for(let [d,v] of Object.entries(s.days)){if(!d.startsWith(prefix))continue;if(v.car){r.free+=num(v.miles)*s.free;r.car+=num(v.miles)*s.taxcar}r.travel+=num(v.units)*s.unitrate}return r}const key='loneklocka-v3',old='loneklocka-v1',previous=key+'-undo';
 const sv=x=>x.toLocaleString('sv-SE',{maximumFractionDigits:2}),time=t=>parts(t).hour+':'+parts(t).minute;
 const blank=()=>({...structuredClone(defaults),shifts:[],slips:{},version:3});
@@ -20,6 +20,7 @@ function migrate(v){
  check(typeof a===typeof x&&(typeof a==='number'?Number.isFinite(a)&&a>=0:typeof a==='string'?clockOK(a):true));
  z[k]=a
  }
+ if(![1,5,30,120,720].includes(z.lockDelay))z.lockDelay=30;
  check(z.tax<=100&&z.share<=100);
  for(let [d,e] of Object.entries(v.days)){
  check(dateOK(d)&&e&&typeof e==='object');z.days[d]={miles:num(e.miles),units:num(e.units),car:e.car===true}
@@ -329,7 +330,7 @@ function preview(){
  }catch(e){$('error').hidden=false;$('error').textContent=e.message;$('preview').textContent='';$('apply').disabled=true}
 }
 $('edit').oninput=preview;
-$('sd').onchange=()=>{let d=$('sd').value;if(!d)return;if(newShift)loadAllowance(d);$('ed').value=$('et').value<$('st').value?next(d):d;preview()};
+$('sd').onchange=()=>{let d=$('sd').value;if(!d)return;if(newShift||d!==allowanceDay)loadAllowance(d);$('ed').value=$('et').value<$('st').value?next(d):d;preview()};
 $('plus').onclick=()=>{try{let x=at($('sd').value,$('st').value)+(4+3*$('rows').children.length)*3600000;row(x,x+s.breakmins*60000);preview()}catch{preview()}};
 for(let k of ['am','pm'])$(k).onclick=()=>preset(k);
 $('fix').onclick=()=>editor(live());$('add').onclick=()=>editor(null,$('histmonth').value===current.slice(0,7)?current:$('histmonth').value+'-01');
@@ -378,10 +379,24 @@ function drawBenefits(d,seg,wages,travel,future,extra){
  $('targetPay').innerHTML=benefitRows(wages+future,travel+extra)+'<p class="sub">Hela månadens uppskattade intjänande. Beloppen är separata från utbetalningen.</p>';
  if($('month').hidden)return;
  $('earned').innerHTML='<small>Beräknat hittills denna månad</small>'+benefitRows(wages,travel)+'<small>Ingår inte i utbetalningen ovan.</small>';
- const year=Number(d.slice(0,4))-(d.slice(5,7)<'04'?1:0),start=year+'-04-01',a=stamp(start,'00:00');
- const periodWages=calc(seg.filter(r=>r[1]>a).map(([x,y])=>[Math.max(x,a),y]),'').gross;
- const periodTravel=Object.entries(s.days).reduce((sum,[day,e])=>sum+(day>=start&&day<=d?e.units*s.unitrate:0),0);
- $('period').innerHTML='<p class="sub">1 april '+year+' – 31 mars '+(year+1)+' · registrerat hittills</p>'+benefitRows(periodWages,periodTravel)
+ const year=Number(d.slice(0,4))-(d.slice(5,7)<'04'?1:0);
+ const m=d.slice(0,7),r=s.slips[m];
+ $('actualMonth').hidden=!r;
+ if(r){
+ const row=monthSummary(m,seg);
+ $('actualMonth').innerHTML='<h3>Lönebesked · '+m+'</h3>'+line('Brutto',kr(row.gross))+line('Netto inkl. skattefritt',kr(row.net))+'<small>Separat ATK ingår inte. Beräkningen från passen visas nedan.</small>';
+ $('earned').innerHTML='<small>Enligt besked eller uppskattat för månaden</small>'+line('ATK',kr(row.atk,2))+line('Semesterlön',kr(row.sem,2))
+ }
+ const rows=[];
+ for(let i=3;i<15;i++){
+ const mk=(year+Math.floor(i/12))+'-'+String(i%12+1).padStart(2,'0');
+ if(mk>m)break;
+ const item=monthSummary(mk,seg);
+ if(item.source!=='Saknas')rows.push(item)
+ }
+ const total=k=>rows.reduce((n,r)=>n+r[k],0);
+ $('period').innerHTML='<p class="sub">1 april '+year+' – 31 mars '+(year+1)+' · '+rows.length+' månader med underlag</p>'+line('Intjänat ATK',kr(total('atk'),2))+line('Intjänad semesterlön',kr(total('sem'),2))+line('Summa före skatt',kr(total('atk')+total('sem'),2))+'<small>Lönebesked ersätter pass för samma arbetsmånad. Uttag är inte avdragna.</small>'
+
 }
 function finish(n,d,m,seg,mg,mo,me,done,remain,am,pm,avg){
  if(!$('annual').hidden)annualView(d,seg);
@@ -485,10 +500,17 @@ function paidView(y){
  if(extra)body+=line('Separat ATK · netto',kr(extra-dt))
  }
  let pen=pension(y,payroll);
+ let manual=0;
+ if(pen)for(let i=0;i<12;i++){
+ const entries=list.filter(([,r])=>r.pay%100===i+1);
+ if(entries.length&&entries.every(([,r])=>r.job!=null)){
+ pen.job[i]=entries.reduce((v,[,r])=>v+r.job,0);manual+=pen.job[i]
+ }
+ }
  let html='<div class="hero"><small>Netto enligt registrerade besked</small><div class="big">'+kr(total)+'</div>'+new Set(list.map(x=>x[1].pay)).size+' av 12 månader</div>'+
  line('Brutto inkl. separat ATK',kr(gross))+line('Skatt',kr(tax))+line('Utbetalt ATK före skatt',kr(sum('atkPaid')))+line('Semesterlön före skatt',kr(sum('semPaid')))+line('OB',kr(sum('ob'))+' · '+sv(sum('obHours'))+' h')+line('Färdtid',kr(sum('travelPay')))+line('Retroaktiv premie',kr(sum('retro')))+line('Premieavdrag',kr(-sum('correction')))+
  '<small>Redan inräknat i beloppen ovan. Beskeden kan avse kommande utbetalningar.</small>'+
- (pen?'<h3>Pension enligt utbetalningsmånad</h3>'+line('Allmän · uppskattad',kr(pen.basic+pen.fund))+(s.saflo?line('SAF-LO · uppskattad',kr(pen.job.reduce((a,b)=>a+b,0))):'')+'<small>Antagande att all brutto är pensionsgrundande, inklusive kontant ATK. Saknade månader ingår inte.</small>':'')+
+ (pen?'<h3>Pension enligt utbetalningsmånad</h3>'+line('Allmän · uppskattad',kr(pen.basic+pen.fund))+(s.saflo?line('SAF-LO · uppskattad eller ifylld',kr(pen.job.reduce((a,b)=>a+b,0))):line('Tjänstepension · ifylld',kr(manual)))+'<small>Antagande att all brutto är pensionsgrundande, inklusive kontant ATK. Saknade månader ingår inte.</small>':'')+
  '<h3>Netto per besked</h3>'+body+'<small>* Uppskattad skatt. Tom skattefri ersättning räknas som noll. Lägg till lönen för januari genom att välja föregående år och december som arbetsmånad.</small>';
  if($('paidout').innerHTML!==html)$('paidout').innerHTML=html
 }
@@ -527,7 +549,10 @@ $('bars').onclick=e=>{let b=e.target.closest('[data-month]');if(b)showSlip(b.dat
 $('saveSlip').onclick=()=>{
  let r={};for(let k of Object.keys(fieldsSlip)){let el=$('sl_'+k);if(el.validity.badInput||+el.value<0)return alert('Kontrollera beloppen.');if(el.value!=='')r[k]=Number(el.value)}
  if(r.gross==null)return alert('Fyll i bruttolönen för månaden.');
- if($('payMonth').value)r.pay=Number($('payMonth').value.replace('-',''));
+ if($('payMonth').value){
+ if(!/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test($('payMonth').value))return alert('Välj en giltig utbetalningsmånad.');
+ r.pay=Number($('payMonth').value.replace('-',''))
+ }
  s.slips[selectedMonth]=r;if(save())$('slip').close();render()
 };
 $('removeSlip').onclick=()=>{if(confirm('Ta bort månadens manuella uppgifter? Arbetspassen finns kvar.')){delete s.slips[selectedMonth];if(save())$('slip').close();render()}};
@@ -537,6 +562,12 @@ function years(){
  $('yselect').value=y;$('yselect').onchange=render
 }
 years();bind('saflo');
+ $('lockDelay').value=String(s.lockDelay);
+ $('lockDelay').onchange=()=>{
+ const delay=Number($('lockDelay').value);
+ if([1,5,30,120,720].includes(delay)){s.lockDelay=delay;lastTouch=Date.now();save()}
+ $('lockDelay').value=String(s.lockDelay)
+ };
 
 render();setInterval(render,1000);
 }
@@ -547,13 +578,29 @@ async function lockApp(){
 $('enter').onclick=unlock;
 $('gate').onkeydown=e=>{if(e.key==='Enter'&&['pass','again'].includes(e.target.id)&&!$('enter').disabled)unlock()};
 $('lock').onclick=lockApp;
-let lastTouch=Date.now(),hiddenSince=null;
-function timeoutCheck(){if(opened&&(Date.now()-lastTouch>=300000||(hiddenSince&&Date.now()-hiddenSince>=60000)))lockApp()}
-for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,()=>{timeoutCheck();lastTouch=Date.now()},true);
+let lastTouch=Date.now();
+function timeoutCheck(){
+ const elapsed=Date.now()-lastTouch;
+ if(opened&&(elapsed<0||elapsed>=s.lockDelay*60000)){lockApp();return true}
+ return false
+}
+for(const event of ['pointerdown','keydown','input','touchstart','click','wheel'])document.addEventListener(event,e=>{
+ if(timeoutCheck()){e.stopImmediatePropagation();return}
+ if(opened&&!document.hidden)lastTouch=Date.now()
+},true);
 setInterval(timeoutCheck,5000);
+function resumeView(){
+ if(timeoutCheck())return;
+ document.body.style.visibility='';
+}
 document.addEventListener('visibilitychange',()=>{
- if(document.hidden&&opened){document.body.style.visibility='hidden';hiddenSince=Date.now()}else{timeoutCheck();hiddenSince=null;document.body.style.visibility=''}
+ if(document.hidden)document.body.style.visibility='hidden';
+ else resumeView()
 });
-window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+window.addEventListener('pagehide',()=>{document.body.style.visibility='hidden'});
+window.addEventListener('pageshow',e=>{
+ if(e.persisted&&opened&&localStorage.getItem(vault)!==packet){lockApp();return}
+ resumeView()
+});
 try{if(localStorage.getItem(second)&&(localStorage.getItem(preferred)===second||!localStorage.getItem(original)))vault=second;gate()}catch{$('problem').textContent='Lagring är blockerad.';$('enter').disabled=true}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>notice('Offlinefunktionen kunde inte aktiveras.'));
