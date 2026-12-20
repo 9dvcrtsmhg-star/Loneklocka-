@@ -435,9 +435,22 @@ function yearList(y,d,seg){
  return months.map((_,i)=>y+'-'+String(i+1).padStart(2,'0')).filter(m=>m<=d.slice(0,7)).map(m=>monthSummary(m,seg))
 }
 function monthKey(n){return String(n).slice(0,4)+'-'+String(n).slice(4)}
+const termKeys='base premium shift ob1 ob2 ob3 obstart obend tax free taxcar unitrate atkPct holidayPct atkTravel holidayTravel saflo share amstart amend pmstart pmend breakmins goal futuremiles'.split(' ');
 function mergeSlips(doc){
- check(doc?.format==='lk-pay-1'&&doc.slips&&Object.keys(doc.slips).length,'Välj en lönefil för Löneklockan.');
+ const combined=doc?.format==='lk-pay-2';
+ check((combined||doc?.format==='lk-pay-1')&&doc.slips&&Object.keys(doc.slips).length,'Välj en lönefil för Löneklockan.');
  const copy=structuredClone(s);
+ if(combined){
+ const t=doc.terms;
+ check(t&&Object.keys(t).length===termKeys.length);
+ for(const name of termKeys){
+ check(Object.hasOwn(t,name)&&typeof t[name]===typeof defaults[name]);
+ if(typeof t[name]==='number')check(Number.isFinite(t[name])&&t[name]>=0&&t[name]<=100000);
+ if(typeof t[name]==='string')check(clockOK(t[name]));
+ copy[name]=t[name]
+ }
+ check(t.base>0&&t.atkPct<=100&&t.holidayPct<=100&&t.breakmins<=1440)
+ }
  for(const [key,r] of Object.entries(doc.slips)){
  check(/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(key)&&/^20[0-9]{2}(0[1-9]|1[0-2])$/.test(String(r.pay)));
  check(Number.isFinite(r.gross)&&Number.isFinite(r.tax)&&Object.entries(r).every(([k,v])=>(Object.hasOwn(fieldsSlip,k)||k==='pay')&&Number.isFinite(v)&&v>=0));
@@ -445,14 +458,21 @@ function mergeSlips(doc){
  }
  return migrate(copy)
 }
-$('pickPay').onclick=()=>$('payfile').click();
+$('pickPay').onclick=$('loadTerms').onclick=()=>$('payfile').click();
 $('payfile').onchange=async e=>{
  try{
  let file=e.target.files[0];if(!file)return;check(file.size<500000);
- let doc=JSON.parse(await file.text()),copy=mergeSlips(doc),keys=Object.keys(doc.slips);
- if(!confirm('Importera följande arbetsmånader? Angivna belopp ersätter befintliga värden för samma månad. Passen bevaras.\n'+keys.map(k=>k+' · '+kr(doc.slips[k].gross)+' brutto').join('\n')))return;
- s=copy;if(save()){$('payresult').textContent='Sparat lokalt · '+keys.join(', ');$('yselect').value=String(doc.slips[keys[0]].pay).slice(0,4);render()}
- }catch(e){$('payresult').textContent='Kunde inte läsa lönefilen. Inga pass har tagits bort.'}finally{e.target.value=''}
+ let doc=JSON.parse(await file.text()),copy=mergeSlips(doc),keys=Object.keys(doc.slips).sort(),combined=doc.format==='lk-pay-2';
+ const count=keys.filter(k=>Object.hasOwn(s.slips,k)).length;
+ const summary=combined?'Lönevillkor och prognosinställningar ersätts. Timlön '+kr(copy.base,2)+' + premie '+kr(copy.premium,2)+'. Beräknad skatt '+sv(copy.tax)+' %. Ändrade villkor påverkar även beräkningar för tidigare pass.\n':'';
+ if(!confirm(summary+'Importera '+keys.length+' lönebesked för arbetsmånaderna '+keys[0]+' – '+keys.at(-1)+'? Befintliga besked som uppdateras: '+count+'. Alla arbetspass bevaras.'))return;
+ s=copy;if(!save())return;
+ if(combined){for(const k of termKeys)bind(k);loadDay()}
+ $('yselect').value=String(doc.slips[keys.at(-1)].pay).slice(0,4);render();
+ await pending;if(locked)return;
+ const msg=(combined?'Lönevillkor och ':'')+keys.length+' lönebesked sparade på denna enhet.';
+ $('payresult').textContent=msg;notice(msg);alert(msg)
+ }catch(e){alert('Kunde inte läsa lönefilen. Välj en lönefil för Löneklockan.')}finally{e.target.value=''}
 };
 function paidView(y){
  let list=Object.entries(s.slips).filter(([k,r])=>Math.floor(r.pay/100)===y).sort((a,b)=>a[1].pay-b[1].pay);
