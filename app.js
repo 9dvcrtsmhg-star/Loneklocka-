@@ -207,7 +207,6 @@ $('phone').onclick=async()=>{
  $('pass').value=$('again').value='';
  lastTouch=Date.now();raw=data();startApp();opened=true;
  $('gate').hidden=true;$('inside').hidden=false;
- $('lock').textContent='Lås telefonprofil';
  if(!s.base)notice('Telefonprofilen är öppen. Fyll i dina lönevillkor under Inställningar eller importera en kopia där.')
  }catch(err){
  vault=prior;packet=before;secret=null;phoneId=null;
