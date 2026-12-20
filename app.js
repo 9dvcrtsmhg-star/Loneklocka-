@@ -7,6 +7,12 @@ function paidHoursOn(d,list){
  const start=stamp(d,'00:00'),end=stamp(next(d),'00:00'),now=Date.now();
  return h(list.reduce((ms,p)=>ms+paid(p,now).reduce((n,[x,y])=>n+Math.max(0,Math.min(end,y)-Math.max(start,x)),0),0))
 }
+// Approved hours belong to a date. Never let a later shift revive unused hours.
+function reconcileOvertime(state){
+ for(const [date,day] of Object.entries(state.days)){
+  if(day.ot>0)day.ot=Math.min(day.ot,paidHoursOn(date,state.shifts))
+ }
+}
 function extras(prefix){
  let r={free:0,car:0,travel:0,ot:0};
  for(let [d,v] of Object.entries(s.days)){
@@ -75,7 +81,7 @@ function migrate(v){
  end=p.b??Infinity;let t=p.a;
  for(let [x,y] of p.rest){check(Number.isSafeInteger(x)&&x>=t&&(y===null||Number.isSafeInteger(y)&&y>=x)&&(y??Infinity)<=end);t=y??Infinity}
  }
- return z
+ reconcileOvertime(z);return z
 }
 function notice(msg){$('alert').hidden=false;$('alert').textContent=msg}
 function live(){return s.shifts.find(p=>p.b===null)}
@@ -432,7 +438,7 @@ $('plus').onclick=()=>{try{let x=at($('sd').value,$('st').value)+(4+3*$('rows').
 for(let k of ['am','pm'])$(k).onclick=()=>preset(k);
 $('fix').onclick=()=>editor(live());$('add').onclick=()=>editor(null,$('histmonth').value===current.slice(0,7)?current:$('histmonth').value+'-01');
 $('close').onclick=()=>$('edit').close();
-function finishEdit(){if(save()){$('edit').close();loadDay();$('histmonth').value=allowanceDay.slice(0,7)}render()}
+function finishEdit(){reconcileOvertime(s);if(save()){$('edit').close();loadDay();$('histmonth').value=allowanceDay.slice(0,7)}render()}
 $('apply').onclick=()=>{
  let p=preview();if(p===undefined)return;
  if(target)s.shifts.splice(s.shifts.indexOf(target),1);
@@ -440,7 +446,7 @@ $('apply').onclick=()=>{
  s.shifts.sort((a,b)=>a.a-b.a);
  s.days[allowanceDay]=trip(true);finishEdit()
 };
-$('delete').onclick=()=>{if(target&&confirm('Radera passet med raster? Dagens resor sparas separat.')){s.shifts.splice(s.shifts.indexOf(target),1);finishEdit()}};
+$('delete').onclick=()=>{if(target&&confirm('Radera passet med raster? Resorna sparas. Övertiden begränsas till kvarvarande arbetstid per dag.')){s.shifts.splice(s.shifts.indexOf(target),1);finishEdit()}};
 function records(m,n){
  let days=new Map();
  function get(d){if(!days.has(d))days.set(d,{d,work:[],rest:[],ids:[]});return days.get(d)}
@@ -549,7 +555,7 @@ $('legacy').onclick=()=>restore(archive).catch(()=>alert('Kunde inte läsa tidig
 window.addEventListener('storage',e=>{if(e.key===vault||e.key===null||sources.includes(e.key))lockApp()});
 $('storage').textContent='Historiken finns på den här enheten. Exportera regelbundet en kopia i Inställningar.';
 const months=['Januari','Februari','Mars','April','Maj','Juni','Juli','Augusti','September','Oktober','November','December'];
-const fieldsSlip={gross:'Bruttolön',tax:'Avdragen skatt',free:'Skattefria ersättningar',hours:'Arbetstid i decimaltimmar',ob:'OB i kronor',atk:'Intjänat ATK i kronor',sem:'Intjänad semesterlön i kronor',job:'Tjänstepension i kronor',obHours:'OB-timmar',travelPay:'Färdtid i kronor',atkPaid:'Separat utbetalt ATK före skatt',atkTax:'Skatt på separat ATK',semPaid:'Utbetald semesterlön i brutto',correction:'Premieavdrag i brutto (positivt tal)',retro:'Retroaktiv premie i brutto',sick:'Sjuklön i brutto'};
+const fieldsSlip={gross:'Bruttolön',tax:'Avdragen skatt',free:'Skattefria ersättningar',hours:'Arbetstid i decimaltimmar',ob:'OB i kronor',atk:'Intjänat ATK i kronor',sem:'Intjänad semesterlön i kronor',job:'Tjänstepension i kronor',obHours:'OB-timmar',travelPay:'Färdtid i kronor',otPay:'Övertidstillägg i kronor',carPay:'Skattepliktig bilersättning i kronor',atkPaid:'Separat utbetalt ATK före skatt',atkTax:'Skatt på separat ATK',semPaid:'Utbetald semesterlön i brutto',correction:'Premieavdrag i brutto (positivt tal)',retro:'Retroaktiv premie i brutto',sick:'Sjuklön i brutto'};
 function pension(year,income){
  const limits={2026:[83400,25042],2027:[86600,Math.floor(59600*.423)]}[year];
  if(!limits)return null;
@@ -561,7 +567,10 @@ function pension(year,income){
 function monthSummary(m,seg){
  const v=calc(seg,m),e=extras(m),slip=s.slips[m],g=v.gross+e.car+e.travel+e.ot;
  const gross=slip?.gross??g,tax=slip?.tax??(slip?gross:g)*s.tax/100,free=slip?.free??e.free;
- const [atk,sem]=amounts(slip?Math.max(0,gross-(slip.semPaid||0)-(slip.sick||0)-(slip.travelPay||0)):v.gross,slip?(slip.travelPay||0):e.travel);
+ // Use the same wage components as the clock. Zero is an explicit override.
+ const travel=slip?.travelPay??e.travel;
+ const excluded=travel+(slip?.carPay??e.car)+(slip?.otPay??e.ot)+(slip?.semPaid??0)+(slip?.sick??0);
+ const [atk,sem]=amounts(slip?Math.max(0,gross-excluded):v.gross,travel);
  return {m,gross,tax,free,net:gross-tax+free,hours:slip?.hours??h(v.ms),ob:slip?.ob??v.ob,atk:slip?.atk??atk,sem:slip?.sem??sem,source:slip?'Lönespec':v.ms||e.car||e.free||e.travel?'Pass / resor':'Saknas'}
 }
 function yearList(y,d,seg){
@@ -587,7 +596,7 @@ function mergeSlips(doc){
  for(const [key,r] of Object.entries(doc.slips)){
  check(/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(key)&&/^20[0-9]{2}(0[1-9]|1[0-2])$/.test(String(r.pay)));
  check(Number.isFinite(r.gross)&&Number.isFinite(r.tax)&&Object.entries(r).every(([k,v])=>(Object.hasOwn(fieldsSlip,k)||k==='pay')&&Number.isFinite(v)&&v>=0));
- copy.slips[key]={...copy.slips[key],...r}
+ copy.slips[key]={...r}
  }
  return migrate(copy)
 }
@@ -596,9 +605,11 @@ $('payfile').onchange=async e=>{
  try{
  let file=e.target.files[0];if(!file)return;check(file.size<500000);
  let doc=JSON.parse(await file.text()),copy=mergeSlips(doc),keys=Object.keys(doc.slips).sort(),combined=doc.format==='lk-pay-2';
- const count=keys.filter(k=>Object.hasOwn(s.slips,k)).length;
+ const replaced=keys.filter(k=>Object.hasOwn(s.slips,k));
+ const lost=replaced.flatMap(k=>Object.keys(s.slips[k]).filter(f=>Object.hasOwn(fieldsSlip,f)&&!Object.hasOwn(doc.slips[k],f)).map(f=>fieldsSlip[f]));
+ const warning=replaced.length?'\nErsätter hela besked för '+replaced.join(', ')+'.'+(lost.length?' Följande tidigare fält saknas i ett eller flera nya besked och tas bort där: '+[...new Set(lost)].join(', ')+'.':''):'';
  const summary=combined?'Lönevillkor och prognosinställningar uppdateras. Aktiverade GS-villkor behålls. Timlön '+kr(copy.base,2)+' + premie '+kr(copy.premium,2)+'. Beräknad skatt '+sv(copy.tax)+' %. Ändrade villkor påverkar även beräkningar för tidigare pass.\n':'';
- if(!confirm(summary+'Importera '+keys.length+' lönebesked för arbetsmånaderna '+keys[0]+' – '+keys.at(-1)+'? Befintliga besked som uppdateras: '+count+'. Alla arbetspass bevaras.'))return;
+ if(!confirm(summary+'Importera '+keys.length+' lönebesked för arbetsmånaderna '+keys[0]+' – '+keys.at(-1)+'? Alla arbetspass bevaras.'+warning))return;
  s=copy;if(!save())return;
  if(combined){for(const k of termKeys)bind(k);loadDay()}
  $('yselect').value=String(doc.slips[keys.at(-1)].pay).slice(0,4);render();
