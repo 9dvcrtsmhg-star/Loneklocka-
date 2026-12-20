@@ -1,0 +1,423 @@
+const $=id=>document.getElementById(id),defaults={saflo:false,atkPct:0,holidayPct:0,atkTravel:false,holidayTravel:false,base:0,premium:0,shift:0,ob1:0,ob2:0,ob3:0,obstart:'18:00',obend:'06:00',tax:0,free:0,taxcar:0,unitrate:0,goal:0,share:0,amstart:'08:00',amend:'17:00',pmstart:'14:00',pmend:'22:00',breakmins:30,futuremiles:0,futurecar:false,futureunits:0,days:{},segments:[],breaks:[],active:null,paused:null};const num=v=>Math.max(0,Number(v)||0),kr=(v,d=0)=>v.toLocaleString('sv-SE',{minimumFractionDigits:d,maximumFractionDigits:d})+' kr',h=ms=>ms/3600000,fmt=ms=>Math.floor(h(ms))+'h '+Math.floor(ms/60000%60)+'m',timer=ms=>[Math.floor(h(ms)),Math.floor(ms/60000%60),Math.floor(ms/1000%60)].map(v=>String(v).padStart(2,'0')).join(':'),base=()=>s.base*(1+s.shift/100)+s.premium,net=v=>v*(1-s.tax/100),line=(a,b)=>`<div class="line"><span>${a}</span><strong>${b}</strong></div>`,tile=(a,b)=>`<div class="tile"><div class="sub">${a}</div><div class="value">${b}</div></div>`;
+const df=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Stockholm',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),parts=t=>Object.fromEntries(df.formatToParts(new Date(t)).map(x=>[x.type,x.value])),dk=t=>{let p=parts(t);return p.year+'-'+p.month+'-'+p.day},next=d=>new Date(Date.parse(d+'T12:00Z')+86400000).toISOString().slice(0,10);const memo=new Map();function stamp(d,time){let key=d+time;if(memo.has(key))return memo.get(key);let w=Date.parse(d+'T'+time+':00Z'),t=w;if(!Number.isFinite(t))return NaN;for(let i=0;i<3;i++){let p=parts(t);t+=w-Date.parse(p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':00Z')}memo.set(key,t);return t}const mins=t=>{let a=t.split(':').map(Number);return a[0]*60+a[1]};function weekdayob(m){let a=mins(s.obstart),b=mins(s.obend);return a>b?m>=a||m<b:m>=a&&m<b}function easter(y){let a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),v=h+l-7*m+114;return Date.UTC(y,Math.floor(v/31)-1,v%31+1)}function holiday(d){let md=d.slice(5),t=Date.parse(d+'T00:00Z'),day=new Date(t).getUTCDay();return ['01-01','01-06','05-01','06-06','12-25','12-26'].includes(md)||[-2,0,1,39,49].some(n=>t===easter(+d.slice(0,4))+n*86400000)||day===6&&((md>='06-20'&&md<='06-26')||(md>='10-31'&&md<='11-06'))}function type(t){let p=parts(t),d=dk(t),day=new Date(d+'T12:00Z').getUTCDay();return day===0||holiday(d)?3:day===6?2:weekdayob(+p.hour*60+ +p.minute)?1:0}function calc(segs,prefix){let r={ms:0,obms:0,ob:0,gross:0};for(let [a,end] of segs){if(prefix&& !dk(a).startsWith(prefix)&&!dk(end).startsWith(prefix)&& (dk(a).slice(0,prefix.length)>prefix||dk(end).slice(0,prefix.length)<prefix))continue;while(a<end){let d=dk(a),b=Math.min(end,stamp(next(d),'00:00'),...[stamp(d,s.obstart),stamp(d,s.obend)].filter(x=>x>a));if(!(b>a))b=Math.min(end,a+60000);if(d.startsWith(prefix)){let ms=b-a,k=type(a),o=k?s['ob'+k]:0;r.ms+=ms;if(k)r.obms+=ms;r.ob+=h(ms)*o;r.gross+=h(ms)*(base()+o)}a=b}}return r}function extras(prefix){let r={free:0,car:0,travel:0};for(let [d,v] of Object.entries(s.days)){if(!d.startsWith(prefix))continue;if(v.car){r.free+=num(v.miles)*s.free;r.car+=num(v.miles)*s.taxcar}r.travel+=num(v.units)*s.unitrate}return r}const key='loneklocka-v3',old='loneklocka-v1',previous=key+'-undo';
+const sv=x=>x.toLocaleString('sv-SE',{maximumFractionDigits:2}),time=t=>parts(t).hour+':'+parts(t).minute;
+const blank=()=>({...structuredClone(defaults),shifts:[],slips:{},version:3});
+let s=blank(),raw=null,locked=false;
+function check(ok,msg='Kontrollera uppgifterna.'){if(!ok)throw Error(msg)}
+const clockOK=x=>typeof x==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x);
+const dateOK=d=>/^20\d\d-\d\d-\d\d$/.test(d)&&dk(stamp(d,'12:00'))===d;
+function migrate(v){
+ check(v&&Array.isArray(v.segments)&&Array.isArray(v.breaks)&&v.days&&typeof v.days==='object');
+ let z=blank();
+ for(let [m,r] of Object.entries(v.slips??{})){
+ check(/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(m)&&Number.isFinite(r.gross));
+ for(let val of Object.values(r))check(Number.isFinite(val)&&val>=0);
+ z.slips[m]=r
+ }
+ for(let [k,x] of Object.entries(defaults)){
+ if(typeof x==='object')continue;
+ let a=v[k]??x;
+ check(typeof a===typeof x&&(typeof a==='number'?Number.isFinite(a)&&a>=0:typeof a==='string'?clockOK(a):true));
+ z[k]=a
+ }
+ check(z.tax<=100&&z.share<=100);
+ for(let [d,e] of Object.entries(v.days)){
+ check(dateOK(d)&&e&&typeof e==='object');z.days[d]={miles:num(e.miles),units:num(e.units),car:e.car===true}
+ }
+ if(v.version===3){check(Array.isArray(v.shifts));z.shifts=v.shifts}
+ else{
+ check(!v.version);
+ let list=[...v.segments.map(([a,b])=>({a,b})),...v.breaks.map(([a,b])=>({a,b,rest:true}))];
+ if(v.active!=null)list.push({a:v.active,b:null});
+ if(v.paused!=null)list.push({a:v.paused,b:null,rest:true});
+ for(let r of list.sort((a,b)=>a.a-b.a)){
+ let p=z.shifts.at(-1);
+ if(!p||p.b!==r.a||(!r.rest&&p.rest.at(-1)?.[1]!==r.a)){p={a:r.a,b:r.b,rest:[]};z.shifts.push(p)}
+ p.b=r.b;if(r.rest)p.rest.push([r.a,r.b])
+ }
+ }
+ let end=0;
+ for(let p of z.shifts.sort((a,b)=>a.a-b.a)){
+ check(Number.isSafeInteger(p.a)&&p.a>=946684800000&&p.a>=end&&p.a<=Date.now()&&Array.isArray(p.rest));
+ check(p.b===null||Number.isSafeInteger(p.b)&&p.b>=p.a&&p.b<=Date.now());
+ end=p.b??Infinity;let t=p.a;
+ for(let [x,y] of p.rest){check(Number.isSafeInteger(x)&&x>=t&&(y===null||Number.isSafeInteger(y)&&y>=x)&&(y??Infinity)<=end);t=y??Infinity}
+ }
+ return z
+}
+function notice(msg){$('alert').hidden=false;$('alert').textContent=msg}
+function live(){return s.shifts.find(p=>p.b===null)}
+function paid(p,n){
+ let a=p.a,out=[];
+ for(let [x,y] of p.rest){if(x>a)out.push([a,x]);a=y??n}
+ if((p.b??n)>a)out.push([a,p.b??n]);return out
+}
+function rebuild(){
+ let p=live(),r=p?.rest.at(-1);
+ s.paused=r?.[1]===null?r[0]:null;s.active=p&&s.paused===null?(r?.[1]??p.a):null;
+ s.segments=s.shifts.flatMap(p=>paid(p,p.b??p.a));s.breaks=s.shifts.flatMap(p=>p.rest.filter(r=>r[1]!==null))
+}
+function data(){return JSON.stringify({...s,active:null,paused:null,segments:[],breaks:[]})}
+const vault='lk-private-4',encode=new TextEncoder(),decode=new TextDecoder();
+let secret,salt,packet,undoValue,archive=null,pending=Promise.resolve(),busy=0,opened=false;
+const bytes=n=>crypto.getRandomValues(new Uint8Array(n));
+function b64(arr){let out='';for(let i=0;i<arr.length;i+=8192)out+=String.fromCharCode(...arr.subarray(i,i+8192));return btoa(out)}
+const un64=str=>Uint8Array.from(atob(str),ch=>ch.charCodeAt(0));
+async function derive(pass,salt){
+ const k=await crypto.subtle.importKey('raw',encode.encode(pass),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',iterations:600000,salt},k,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+}
+async function seal(value){
+ const iv=bytes(12),cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},secret,encode.encode(JSON.stringify(value)));
+ return JSON.stringify({lk:4,salt:b64(salt),iv:b64(iv),cipher:b64(new Uint8Array(cipher))})
+}
+async function readPacket(p,k){
+ check(p.lk===4);
+ return JSON.parse(decode.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(p.iv)},k,un64(p.cipher))))
+}
+function commit(value){
+ check(localStorage.getItem(vault)===packet,'En annan flik har sparat. Öppna appen igen.');
+ localStorage.setItem(vault,value);packet=value
+}
+function save(){
+ rebuild();
+ try{
+ check(!locked&&localStorage.getItem(vault)===packet,'Öppna appen igen innan du sparar.');
+ const value=data();if(value===raw)return true;
+ const state={current:value,undo:raw,archive};undoValue=raw;raw=value;busy++;
+ $('storage').textContent='Sparar…';
+ pending=pending.then(async()=>{
+ if(locked)return;
+ commit(await seal(state));
+ $('storage').textContent='Sparat och krypterat på den här enheten.'
+ }).catch(()=>{locked=true;notice('Kunde inte spara. Kontrollera ledigt utrymme och andra flikar. Senaste ändringen är osparad.');alert($('alert').textContent)}).finally(()=>busy--);
+ return true
+ }catch(e){notice(e.message);s=migrate(JSON.parse(raw));rebuild();return false}
+}
+const sources=[key,old,previous],legacy=()=>sources.map(k=>localStorage.getItem(k));
+function gate(){
+ packet=localStorage.getItem(vault);
+ $('againBox').hidden=!!packet;
+ $('pass').autocomplete=packet?'current-password':'new-password';
+ $('enter').textContent=packet?'Lås upp':'Skapa applås';
+ $('info').textContent=packet?'Ange din lösenfras för att öppna Löneklockan.':
+ (legacy().some(Boolean)?'Äldre uppgifter hittades. De flyttas till krypterad lagring på denna enhet. Stäng andra flikar först. ':'Dina uppgifter sparas krypterat på den här enheten. ')+
+ 'Välj minst 12 tecken. Spara lösenfrasen på ett säkert ställe. Den kan inte återställas.'
+}
+async function unlock(){
+ $('enter').disabled=true;$('problem').textContent='';
+ try{
+ const pass=$('pass').value;
+ if(packet){
+ const p=JSON.parse(packet);salt=un64(p.salt);secret=await derive(pass,salt);
+ const state=await readPacket(p,secret);s=migrate(JSON.parse(state.current));undoValue=state.undo;archive=state.archive;
+ check(packet===localStorage.getItem(vault))
+ }else{
+ if(pass.length<12||pass!==$('again').value){$('problem').textContent='Ange samma lösenfras två gånger, minst 12 tecken.';return}
+ const a=legacy(),src=a[0]??a[1]??a[2];
+ if(src)s=migrate(JSON.parse(src));
+ undoValue=a[2];archive=a[0]&&a[1]?a[1]:null;
+ salt=bytes(16);secret=await derive(pass,salt);
+ const state={current:data(),undo:undoValue,archive},box=await seal(state);
+ check(JSON.stringify(await readPacket(JSON.parse(box),secret))===JSON.stringify(state));
+ check(JSON.stringify(a)===JSON.stringify(legacy()));
+ commit(box);
+ check(localStorage.getItem(vault)===box);
+ sources.forEach((k,i)=>{if(a[i]!=null&&localStorage.getItem(k)===a[i])localStorage.removeItem(k)})
+ }
+ $('pass').value=$('again').value='';
+ raw=data();startApp();opened=true;$('gate').hidden=true;$('inside').hidden=false;
+ if(!s.base)notice('Ange lön, OB, skatt och övriga villkor i Inställningar innan du räknar.');
+ if(legacy().some(Boolean))notice('Äldre okrypterade uppgifter finns kvar. Stäng äldre versioner och kontrollera historiken.');
+ }catch(e){$('problem').textContent=packet?'Kunde inte öppna. Kontrollera lösenfrasen och ladda om vid behov.':'Kunde inte flytta uppgifterna. Kontrollera lagring och andra flikar.'}
+ finally{$('enter').disabled=false}
+}
+function startApp(){
+rebuild();
+const all=n=>s.active===null?s.segments:[...s.segments,[s.active,n]];
+
+let current=dk(Date.now());function loadDay(){let v=s.days[current]||{miles:s.futuremiles,car:false,units:0};$('miles').value=v.miles;$('car').checked=v.car;$('units').value=v.units}function setDay(){s.days[current]={miles:num($('miles').value),car:$('car').checked,units:num($('units').value)};save();render()}loadDay();$('histmonth').value=current.slice(0,7);function fields(id,arr){$(id).innerHTML=arr.map(([k,label,t])=>t==='checkbox'?`<label><input id="${k}" type="checkbox"> ${label}</label>`:`<label for="${k}">${label}</label><input id="${k}" type="${t||'number'}" step="${t==='time'?60:'any'}">`).join('');for(let [k] of arr)bind(k)}function bind(k){let el=$(k);if(el.type==='checkbox')el.checked=s[k];else el.value=k==='tax'?s[k].toFixed(2):s[k];el.onchange=()=>{if(el.type==='number'&&(!el.value||+el.value<0)){el.value=s[k];return}s[k]=el.type==='checkbox'?el.checked:el.type==='time'?(el.value||defaults[k]):num(el.value);if(['tax','share','atkPct','holidayPct'].includes(k))s[k]=Math.min(100,s[k]);if(el.type!=='checkbox')el.value=s[k];save();render()}}fields('settingsfields',[['base','Grundlön kr/h'],['premium','Premie kr/h'],['shift','Skifttillägg på grundlön (%)'],['obstart','OB börjar','time'],['obend','OB slutar','time'],['ob1','Vardags-OB kr/h'],['ob2','Lördags-OB kr/h'],['ob3','Söndags-OB kr/h'],['free','Skattefri bilersättning kr/mil'],['taxcar','Skattepliktig bilersättning kr/mil'],['unitrate','Färdtidsersättning kr/enhet'],['tax','Preliminär skatt (%)']]);fields('forecastfields',[['share','Andel eftermiddagsskift (%)'],['amstart','Förmiddag börjar','time'],['amend','Förmiddag slutar','time'],['pmstart','Eftermiddag börjar','time'],['pmend','Eftermiddag slutar','time'],['breakmins','Genomsnittlig rast (min)'],['futuremiles','Mil per framtida arbetsdag'],['futurecar','Räkna med bilersättning','checkbox'],['futureunits','Färdtidsenheter per framtida dag']]);fields('benefitFields',[['atkPct','Arbetstidskonto (%)'],['holidayPct','Semesterlön (%)'],['atkTravel','Ta med färdtid för ATK','checkbox'],['holidayTravel','Ta med färdtid för semesterlön','checkbox']]);bind('goal');for(let k of ['miles','car','units'])$(k).onchange=setDay;for(let [k,v] of [['minusmile',-1],['plusmile',1]])$(k).onclick=()=>{$('miles').value=num(num($('miles').value)+v);setDay()};for(let [k,v] of [['less',-10],['more',10]])$(k).onclick=()=>{s.goal=num(s.goal+v);$('goal').value=s.goal;save();render()};document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-tab]').forEach(x=>{x.classList.toggle('selected',x===b);$(x.dataset.tab).hidden=x!==b});$('forecast').hidden=!['today','month'].includes(b.dataset.tab);render()});
+function shiftInfo(a,b){let start=mins(a),end=mins(b);if(end<start)end+=1440;let duration=end-start,ob=0;for(let m=start;m<end;m++)if(weekdayob(m%1440))ob++;let paid=Math.max(0,duration-s.breakmins)/60;return {paid,ob:duration?paid*ob/duration:0}}
+function render(){let n=Date.now(),d=dk(n),m=d.slice(0,7),seg=all(n),t=calc(seg,d),mo=calc(seg,m),e=extras(d),me=extras(m),k=type(n),running=s.active!==null,paused=s.paused!==null;if(d!==current){if(d.slice(0,4)!==current.slice(0,4))$('yselect').innerHTML='<option>'+d.slice(0,4)+'</option>'+$('yselect').innerHTML;current=d;loadDay();$('histmonth').value=m}$('date').textContent=new Date(n).toLocaleDateString('sv-SE',{timeZone:'Europe/Stockholm',weekday:'long',day:'numeric',month:'long'});$('wall').textContent=new Date(n).toLocaleTimeString('sv-SE',{timeZone:'Europe/Stockholm'});$('status').textContent=running?'● ARBETAR LIVE':paused?'Ⅱ RAST':'○ EJ INSTÄMPLAD';$('gross').textContent=kr(t.gross+e.car+e.travel,2);$('net').textContent=kr(net(t.gross+e.car+e.travel)+e.free,2);$('timer').textContent=timer(t.ms);$('rate').textContent=kr(base()+(k?s['ob'+k]:0),2)+'/h · '+(k?'OB-period':'Ordinarie lön');$('start').disabled=running||paused;$('stop').disabled=!running&&!paused;$('pause').disabled=!running&&!paused;$('pause').textContent=paused?'▶ Avsluta rast':'Ⅱ Starta rast';$('tiles').innerHTML=tile('Ordinarie tid',fmt(t.ms-t.obms))+tile('OB-tid',fmt(t.obms))+tile('Rast',Math.floor(calc(paused?[...s.breaks,[s.paused,n]]:s.breaks,d).ms/60000)+' min')+tile('OB-tillägg',kr(t.ob));$('extras').innerHTML=line('Skattefri bilersättning',kr(e.free))+line('Skattepliktig bilersättning',kr(e.car));$('travel').innerHTML=line('Färdtidsersättning',kr(e.travel,2));let mg=mo.gross+me.car+me.travel;$('monthdata').innerHTML='<div class="sub">Bruttolön inklusive skattepliktiga ersättningar</div><div class="value" style="font-size:34px">'+kr(mg)+'</div><div class="sub">Beräknad utbetalning</div><div class="value" style="font-size:32px;color:#32ad77">'+kr(net(mg)+me.free)+'</div>'+line('Arbetstid',fmt(mo.ms))+line('OB-tillägg',kr(mo.ob))+line('Skattefri bilersättning',kr(me.free))+line('Färdtidsersättning',kr(me.travel))+line('Beräknad skatt',kr(mg*s.tax/100));let done=h(mo.ms),remain=Math.max(0,s.goal-done),pct=s.goal?done/s.goal*100:0;$('progress').style.width=Math.min(100,pct)+'%';$('completed').textContent=sv(done)+' / '+s.goal+' h · '+Math.round(pct)+' %';$('remaining').textContent=sv(remain)+' h kvar';let am=shiftInfo(s.amstart,s.amend),pm=shiftInfo(s.pmstart,s.pmend),share=s.share/100,avg=am.paid*(1-share)+pm.paid*share,ratio=avg?(am.ob*(1-share)+pm.ob*share)/avg:0,fo=remain*ratio,days=avg?Math.ceil(remain/avg):0,fc=s.futurecar?days*s.futuremiles*s.free:0,tc=s.futurecar?days*s.futuremiles*s.taxcar:0,fg=mg+remain*base()+fo*s.ob1+tc+days*s.futureunits*s.unitrate;$('forecastdata').innerHTML='<div class="grid" style="margin-top:16px">'+tile('Beräknad bruttolön',kr(fg))+tile('Lön efter skatt',kr(net(fg)))+'</div>'+line('Beräknade OB-timmar',sv(h(mo.obms)+fo)+' h')+line('Beräknat OB-tillägg',kr(mo.ob+fo*s.ob1))+line('Skattefri bilersättning',kr(me.free+fc))+'<div style="padding-top:18px"><div class="sub">BERÄKNAD SLUTLÖN PÅ KONTOT</div><div style="font-size:36px;font-weight:780;color:#32ad77">'+kr(net(fg)+me.free+fc)+'</div></div>';$('basetotal').innerHTML=line('Total ordinarie timlön',kr(base(),2));drawBenefits(d,seg,mo.gross,me.travel,fo*s.ob1+remain*base(),days*s.futureunits*s.unitrate);
+finish(n,d,m,seg,mg,mo,me,done,remain,am,pm,avg);}
+function punch(action){
+ let n=Date.now(),p=live();
+ if(action==='start'){if(p)return;s.shifts.push({a:n,b:null,rest:[]})}
+ else if(p){
+ let r=p.rest.at(-1);
+ if(n<(s.paused??s.active))return notice('Kontrollera telefonens klocka.');
+ if(r?.[1]===null)r[1]=n;else if(action==='pause')p.rest.push([n,null]);
+ if(action==='stop')p.b=n
+ }save();render()
+}
+for(let id of ['start','pause','stop'])$(id).onclick=()=>punch(id);
+let target,dayOnly,newShift,allowanceDay,originalEnd,initialRest=[];
+function at(d,t,orig){
+ check(dateOK(d)&&clockOK(t),'Ange datum och klockslag.');
+ if(orig!=null&&dk(orig)===d&&time(orig)===t)return orig;
+ let x=stamp(d,t);check(dk(x)===d&&time(x)===t,'Klockslaget finns inte i svensk tid.');return x
+}
+function row(x,y){
+ let el=document.createElement('div');el.className='tile';
+ el.innerHTML='<div class="grid"><label>Rast från<input type="datetime-local"></label><label>Rast till<input type="datetime-local"></label></div><div style="display:flex;gap:6px;margin-top:8px"><button>30 min</button><button>45 min</button><button>60 min</button><button>Ta bort</button></div>';
+ let [a,b]=el.querySelectorAll('input');
+ const local=t=>dk(t)+'T'+time(t);
+ a.value=local(x);b.value=local(y);el.orig=[x,y];
+ el.querySelectorAll('button').forEach((btn,i)=>btn.onclick=()=>{if(i===3)el.remove();else if(a.value)b.value=local(stamp(...a.value.split('T'))+[30,45,60][i]*60000);preview()});
+ $('rows').append(el)
+}
+function loadAllowance(d){
+ allowanceDay=d;let e=s.days[d]??{miles:s.futuremiles,units:0,car:false};
+ $('em').value=e.miles;$('eu').value=e.units;$('ec').checked=e.car;
+ $('daylabel').textContent='Resor hela dagen · '+d
+}
+function preset(k){
+ $('st').value=s[k+'start'];$('et').value=s[k+'end'];
+ if($('sd').value)$('ed').value=$('et').value<=$('st').value?next($('sd').value):$('sd').value;
+ preview()
+}
+function editor(p=null,d=current,only=false){
+ target=p;dayOnly=only;newShift=!p&&!only;
+ $('times').hidden=only;$('delete').hidden=!p;
+ $('title').textContent=only?'Dagens resor':!p?'Nytt pass':p.b===null?'Rätta och stämpla ut':'Ändra arbetspass';
+ $('apply').textContent=p?.b===null?'Spara och stämpla ut':'Spara';
+ $('rows').replaceChildren();loadAllowance(p?dk(p.a):d);
+ $('sd').value=allowanceDay;
+ for(let k of ['am','pm'])$(k).textContent=s[k+'start']+'–'+s[k+'end'];
+ if(p){
+ originalEnd=p.b??Date.now();
+ $('st').value=time(p.a);$('ed').value=dk(originalEnd);$('et').value=time(originalEnd);
+ for(let [x,y] of p.rest)row(x,y??originalEnd)
+ }else{originalEnd=null;preset('am')}
+ preview();$('edit').showModal();$('edit').scrollTop=0
+}
+function draft(){
+ if(dayOnly)return null;
+ let a=at($('sd').value,$('st').value,target?.a),b=at($('ed').value,$('et').value,originalEnd);
+ check(b>a&&b<=Date.now(),'Slutet måste ligga efter starten och senast nu. Kontrollera slutdatumet.');
+ check(!s.shifts.some(q=>q!==target&&a<(q.b??Infinity)&&b>q.a),'Passet överlappar ett annat arbetspass.');
+ let rest=[...$('rows').children].map(el=>[...el.querySelectorAll('input')].map((v,i)=>{let [d,t]=v.value.split('T');return at(d,t,el.orig[i])})).sort((x,y)=>x[0]-y[0]);
+ let previous=a;
+ for(let [x,y] of rest){check(x>=previous&&y>x&&y<=b,'Kontrollera att alla raster ryms inom passet och inte överlappar.');previous=y}
+ let p={a,b,rest};check(paid(p,b).length,'Hela passet är rast.');return p
+}
+function preview(){
+ try{
+ let p=draft();check($('em').value!==''&&$('eu').value!==''&&+$('em').value>=0&&+$('eu').value>=0,'Fyll i mil och färdtidsenheter.');
+ let v=calc(p?paid(p,p.b):[],'');
+ $('preview').textContent=p?fmt(v.ms)+' betalt · '+fmt(v.obms)+' OB · '+kr(v.gross,2)+' före skatt utan resor':'Resor för valt datum';
+ $('apply').disabled=false;$('error').hidden=true;return p
+ }catch(e){$('error').hidden=false;$('error').textContent=e.message;$('preview').textContent='';$('apply').disabled=true}
+}
+$('edit').oninput=preview;
+$('sd').onchange=()=>{let d=$('sd').value;if(!d)return;if(newShift)loadAllowance(d);$('ed').value=$('et').value<$('st').value?next(d):d;preview()};
+$('plus').onclick=()=>{try{let x=at($('sd').value,$('st').value)+(4+3*$('rows').children.length)*3600000;row(x,x+s.breakmins*60000);preview()}catch{preview()}};
+for(let k of ['am','pm'])$(k).onclick=()=>preset(k);
+$('fix').onclick=()=>editor(live());$('add').onclick=()=>editor(null,$('histmonth').value===current.slice(0,7)?current:$('histmonth').value+'-01');
+$('close').onclick=()=>$('edit').close();
+function finishEdit(){if(save()){$('edit').close();loadDay();$('histmonth').value=allowanceDay.slice(0,7)}render()}
+$('apply').onclick=()=>{
+ let p=preview();if(p===undefined)return;
+ if(target)s.shifts.splice(s.shifts.indexOf(target),1);
+ if(p)s.shifts.push(p);
+ s.shifts.sort((a,b)=>a.a-b.a);
+ s.days[allowanceDay]={miles:num($('em').value),units:num($('eu').value),car:$('ec').checked};finishEdit()
+};
+$('delete').onclick=()=>{if(target&&confirm('Radera passet med raster? Dagens resor sparas separat.')){s.shifts.splice(s.shifts.indexOf(target),1);finishEdit()}};
+function records(m,n){
+ let days=new Map();
+ function get(d){if(!days.has(d))days.set(d,{d,work:[],rest:[],ids:[]});return days.get(d)}
+ for(let [i,p] of s.shifts.entries()){
+ let end=p.b??n;if(dk(p.a).slice(0,7)>m||dk(end).slice(0,7)<m)continue;
+ for(let d=dk(p.a);stamp(d,'00:00')<end;d=next(d)){
+ if(!d.startsWith(m))continue;let r=get(d);r.ids.push(i);r.work.push(...paid(p,n));r.rest.push(...p.rest.map(([a,b])=>[a,b??n]))
+ }}
+ for(let d of Object.keys(s.days))if(d.startsWith(m))get(d);
+ return [...days.values()].sort((a,b)=>b.d.localeCompare(a.d)).map(r=>{
+ let v=calc(r.work,r.d),e=extras(r.d),g=v.gross+e.travel+e.car;
+ return {...r,...v,...e,g,total:net(g)+e.free,restms:calc(r.rest,r.d).ms}
+ })
+}
+let hist='';
+function historyView(n){
+ let m=$('histmonth').value;if(!m)return;
+ let list=records(m,n),sum=list.reduce((v,r)=>v+r.ms,0);
+ let html=line(fmt(sum)+' · '+list.filter(r=>r.ms).length+' arbetsdagar',kr(list.reduce((v,r)=>v+r.total,0))+' netto')+list.map(r=>'<div class="panel"><strong>'+r.d+'</strong>'+line(fmt(r.ms)+' · OB '+kr(r.ob),kr(r.total)+' netto')+r.ids.map(i=>{
+ let p=s.shifts[i];return '<button class="period" data-i="'+i+'">'+time(p.a)+' – '+(p.b===null?'Pågår':time(p.b)+(dk(p.b)!==dk(p.a)?' · '+dk(p.b):''))+'<small>'+p.rest.length+' raster · Ändra pass ›</small></button>'}).join('')+'<button class="full" data-day="'+r.d+'">Resor · '+sv(s.days[r.d]?.miles??0)+' mil ›</button></div>').join('');
+ if(hist!==html){$('histlist').innerHTML=html;hist=html}
+}
+$('histlist').onclick=e=>{let b=e.target.closest('button');if(b?.dataset.i!=null)editor(s.shifts[b.dataset.i]);else if(b?.dataset.day)editor(null,b.dataset.day,true)};
+$('histmonth').onchange=render;
+function amounts(wages,travel){
+ return [(wages+(s.atkTravel?travel:0))*s.atkPct/100,(wages+(s.holidayTravel?travel:0))*s.holidayPct/100]
+}
+function benefitRows(wages,travel,total=true){
+ const [atk,sem]=amounts(wages,travel);
+ return line('ATK · '+sv(s.atkPct)+' %',kr(atk,2))+line('Semesterlön · '+sv(s.holidayPct)+' %',kr(sem,2))+(total?line('Summa före skatt',kr(atk+sem,2)):'')
+}
+function drawBenefits(d,seg,wages,travel,future,extra){
+ $('targetPay').innerHTML=benefitRows(wages+future,travel+extra)+'<p class="sub">Hela månadens uppskattade intjänande. Beloppen är separata från utbetalningen.</p>';
+ if($('month').hidden)return;
+ $('earned').innerHTML='<small>Beräknat hittills denna månad</small>'+benefitRows(wages,travel)+'<small>Ingår inte i utbetalningen ovan.</small>';
+ const year=Number(d.slice(0,4))-(d.slice(5,7)<'04'?1:0),start=year+'-04-01',a=stamp(start,'00:00');
+ const periodWages=calc(seg.filter(r=>r[1]>a).map(([x,y])=>[Math.max(x,a),y]),'').gross;
+ const periodTravel=Object.entries(s.days).reduce((sum,[day,e])=>sum+(day>=start&&day<=d?e.units*s.unitrate:0),0);
+ $('period').innerHTML='<p class="sub">1 april '+year+' – 31 mars '+(year+1)+' · registrerat hittills</p>'+benefitRows(periodWages,periodTravel)
+}
+function finish(n,d,m,seg,mg,mo,me,done,remain,am,pm,avg){
+ if(!$('annual').hidden)annualView(d,seg);
+ let p=live();$('fix').hidden=!p;$('warning').hidden=!p||n-p.a<12*3600000;
+ if(p){$('fix').textContent='Ändra sluttid · start '+dk(p.a)+' '+time(p.a);$('warning').textContent='Passet har varit öppet i över 12 timmar. Glömt att stämpla ut?'}
+ $('assumptions').textContent='Prognosen räknar med '+s.share+' % eftermiddag, '+s.breakmins+' min rast och vardags-OB. Rasten fördelas över skiftet.';
+ $('monthdata').innerHTML+=line('Betald OB-tid',fmt(mo.obms))+line('Skattepliktig bilersättning',kr(me.car))+line('Timmar kvar till målet',sv(remain)+' h')+line('Snitt per arbetstimme utan resor',done?kr(mo.gross/done,2):'–');
+ if(!$('history').hidden)historyView(n)
+}
+function download(name,body,type){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+$('csv').onclick=()=>{if(!confirm('CSV-filen innehåller okrypterade uppgifter. Vill du exportera den?'))return;
+ let m=$('histmonth').value,rows=records(m,Date.now()).reverse().map(r=>[r.d,...[h(r.ms),h(r.restms),h(r.obms),r.ob,s.days[r.d]?.miles??0,r.free,r.car,r.travel,r.g,r.total,...amounts(r.g-r.car-r.travel,r.travel)].map(v=>v.toFixed(2).replace('.',','))].join(';'));
+ download('Arbetstid-'+m+'.csv','\uFEFFDatum;Arbete h;Rast h;OB h;OB kr;Mil;Skattefri bil;Skattepliktig bil;Färdtid kr;Brutto;Uppskattat netto inkl resor;Beräknat ATK kr;Beräknad semesterlön kr\r\n'+rows.join('\r\n'),'text/csv;charset=utf-8')
+};
+$('backup').onclick=()=>{
+ if(busy||locked||packet!==localStorage.getItem(vault))return alert('Vänta tills allt är sparat och kontrollera andra flikar.');
+ download('Loneklocka-'+current+'.json',packet,'application/json');$('last').textContent='Spara filen i Filer. Du behöver din lösenfras för att öppna den.'
+};
+async function restore(value,extra=archive){
+ let v=migrate(JSON.parse(value));
+ if(!confirm('Ersätt lokala uppgifter med '+v.shifts.length+' pass och tillhörande inställningar?'))return;
+ archive=extra??archive;s=v;if(save()){await pending;if(!locked)location.reload()}
+}
+$('restore').onchange=async e=>{try{
+ let f=e.target.files[0];if(!f)return;check(f.size<50000000);let t=await f.text(),p=JSON.parse(t);
+ if(p.lk===4){
+ const k=await derive($('copyPass').value,un64(p.salt)),v=await readPacket(p,k);await restore(v.current,v.archive)
+ }else await restore(t)
+ }catch{alert('Kontrollera filen och kopians lösenfras.')}finally{e.target.value='';$('copyPass').value=''}};
+$('undo').onclick=()=>undoValue?restore(undoValue).catch(()=>alert('Kunde inte återställa.')):alert('Ingen tidigare sparning ännu.');
+$('legacy').hidden=!archive;
+$('legacy').onclick=()=>restore(archive).catch(()=>alert('Kunde inte läsa tidigare version.'));
+window.addEventListener('storage',e=>{if(e.key===vault||e.key===null||sources.includes(e.key))lockApp()});
+$('storage').textContent='Historiken finns på den här enheten. Exportera regelbundet en kopia i Inställningar.';
+const months=['Januari','Februari','Mars','April','Maj','Juni','Juli','Augusti','September','Oktober','November','December'];
+const fieldsSlip={gross:'Bruttolön',tax:'Avdragen skatt',free:'Skattefria ersättningar',hours:'Arbetstid i decimaltimmar',ob:'OB i kronor',atk:'Intjänat ATK i kronor',sem:'Intjänad semesterlön i kronor',job:'Tjänstepension i kronor',obHours:'OB-timmar',travelPay:'Färdtid i kronor',atkPaid:'Separat utbetalt ATK före skatt',atkTax:'Skatt på separat ATK',semPaid:'Utbetald semesterlön i brutto',correction:'Premieavdrag i brutto (positivt tal)',retro:'Retroaktiv premie i brutto',sick:'Sjuklön i brutto'};
+function pension(year,income){
+ const limits={2026:[83400,25042],2027:[86600,Math.floor(59600*.423)]}[year];
+ if(!limits)return null;
+ const [ibb,min]=limits,cap=ibb*7.5,limit=cap/12;
+ let total=income.reduce((a,b)=>a+b,0);
+ let pgi=total<min?0:Math.min(cap,Math.floor(total*.93/100)*100);
+ return {basic:pgi*.16,fund:pgi*.025,min,limit,job:income.map(g=>Math.min(g,limit)*.045+Math.max(0,g-limit)*.30)}
+}
+function monthSummary(m,seg){
+ const v=calc(seg,m),e=extras(m),slip=s.slips[m],g=v.gross+e.car+e.travel;
+ const gross=slip?.gross??g,tax=slip?.tax??(slip?gross:g)*s.tax/100,free=slip?.free??e.free;
+ const [atk,sem]=amounts(slip?Math.max(0,gross-(slip.semPaid||0)-(slip.sick||0)-(slip.travelPay||0)):v.gross,slip?(slip.travelPay||0):e.travel);
+ return {m,gross,tax,free,net:gross-tax+free,hours:slip?.hours??h(v.ms),ob:slip?.ob??v.ob,atk:slip?.atk??atk,sem:slip?.sem??sem,source:slip?'Lönespec':v.ms||e.car||e.free||e.travel?'Pass / resor':'Saknas'}
+}
+function yearList(y,d,seg){
+ return months.map((_,i)=>y+'-'+String(i+1).padStart(2,'0')).filter(m=>m<=d.slice(0,7)).map(m=>monthSummary(m,seg))
+}
+function monthKey(n){return String(n).slice(0,4)+'-'+String(n).slice(4)}
+function mergeSlips(doc){
+ check(doc?.format==='lk-pay-1'&&doc.slips&&Object.keys(doc.slips).length,'Välj en lönefil för Löneklockan.');
+ const copy=structuredClone(s);
+ for(const [key,r] of Object.entries(doc.slips)){
+ check(/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(key)&&/^20[0-9]{2}(0[1-9]|1[0-2])$/.test(String(r.pay)));
+ check(Number.isFinite(r.gross)&&Number.isFinite(r.tax)&&Object.entries(r).every(([k,v])=>(Object.hasOwn(fieldsSlip,k)||k==='pay')&&Number.isFinite(v)&&v>=0));
+ copy.slips[key]={...copy.slips[key],...r}
+ }
+ return migrate(copy)
+}
+$('pickPay').onclick=()=>$('payfile').click();
+$('payfile').onchange=async e=>{
+ try{
+ let file=e.target.files[0];if(!file)return;check(file.size<500000);
+ let doc=JSON.parse(await file.text()),copy=mergeSlips(doc),keys=Object.keys(doc.slips);
+ if(!confirm('Importera följande arbetsmånader? Angivna belopp ersätter befintliga värden för samma månad. Passen bevaras.\n'+keys.map(k=>k+' · '+kr(doc.slips[k].gross)+' brutto').join('\n')))return;
+ s=copy;if(save()){$('payresult').textContent='Sparat lokalt · '+keys.join(', ');$('yselect').value=String(doc.slips[keys[0]].pay).slice(0,4);render()}
+ }catch(e){$('payresult').textContent='Kunde inte läsa lönefilen. Inga pass har tagits bort.'}finally{e.target.value=''}
+};
+function paidView(y){
+ let list=Object.entries(s.slips).filter(([k,r])=>Math.floor(r.pay/100)===y).sort((a,b)=>a[1].pay-b[1].pay);
+ let gross=0,tax=0,total=0,body='',payroll=Array(12).fill(0);
+ let sum=k=>list.reduce((v,[m,r])=>v+(r[k]??0),0);
+ for(let [m,r] of list){
+ let t=r.tax??r.gross*s.tax/100,n=r.gross-t+(r.free??0),extra=r.atkPaid??0,dt=r.atkTax??0;
+ gross+=r.gross+extra;tax+=t+dt;total+=n+extra-dt;payroll[r.pay%100-1]+=r.gross+extra;
+ body+=line(monthKey(r.pay)+' · arbete '+m,kr(n)+(r.tax==null?' *':''));
+ if(extra)body+=line('Separat ATK · netto',kr(extra-dt))
+ }
+ let pen=pension(y,payroll);
+ let html='<div class="hero"><small>Netto enligt registrerade besked</small><div class="big">'+kr(total)+'</div>'+new Set(list.map(x=>x[1].pay)).size+' av 12 månader</div>'+
+ line('Brutto inkl. separat ATK',kr(gross))+line('Skatt',kr(tax))+line('Utbetalt ATK före skatt',kr(sum('atkPaid')))+line('Semesterlön före skatt',kr(sum('semPaid')))+line('OB',kr(sum('ob'))+' · '+sv(sum('obHours'))+' h')+line('Färdtid',kr(sum('travelPay')))+line('Retroaktiv premie',kr(sum('retro')))+line('Premieavdrag',kr(-sum('correction')))+
+ '<small>Redan inräknat i beloppen ovan. Beskeden kan avse kommande utbetalningar.</small>'+
+ (pen?'<h3>Pension enligt utbetalningsmånad</h3>'+line('Allmän · uppskattad',kr(pen.basic+pen.fund))+(s.saflo?line('SAF-LO · uppskattad',kr(pen.job.reduce((a,b)=>a+b,0))):'')+'<small>Antagande att all brutto är pensionsgrundande, inklusive kontant ATK. Saknade månader ingår inte.</small>':'')+
+ '<h3>Netto per besked</h3>'+body+'<small>* Uppskattad skatt. Tom skattefri ersättning räknas som noll. Lägg till lönen för januari genom att välja föregående år och december som arbetsmånad.</small>';
+ if($('paidout').innerHTML!==html)$('paidout').innerHTML=html
+}
+let annualHTML='';
+function annualView(d,seg){
+ const y=Number($('yselect').value)||Number(d.slice(0,4)),rows=yearList(y,d,seg);
+ paidView(y);
+ let sum=k=>rows.reduce((v,r)=>v+r[k],0),g=sum('gross'),p=pension(y,rows.map(r=>r.gross));
+ let missing=rows.filter(r=>r.source==='Saknas').length,top=Math.max(1,...rows.map(r=>r.gross));
+ let title=y===Number(d.slice(0,4))?'Hittills i år':'Årssumma';
+ let main='<div class="hero"><div class="sub">'+title+' · '+y+'</div><div class="big">'+kr(g)+'</div>Före skatt<hr><strong style="font-size:24px">'+kr(sum('net'))+'</strong><div class="sub">Efter skatt inklusive skattefria ersättningar</div></div>'+
+ '<p class="sub">'+(rows.length-missing)+' av '+rows.length+' månader med underlag. '+(missing?'Fyll i saknade månader nedan.':'Kontrollera att alla pass är med.')+'</p>'+
+ line('Skatt',kr(sum('tax')))+line('Skattefria ersättningar',kr(sum('free')))+line('Arbetstid',sv(sum('hours'))+' h')+line('OB i lönen',kr(sum('ob')))+
+ '<h3>Beräknat intjänande</h3>'+line('Arbetstidskonto',kr(sum('atk'),2))+line('Semesterlön',kr(sum('sem'),2))+'<small>Separat från utbetalningen. Avser kalenderåret före uttag. Importerade uppskattningar för 2026 bygger på lön inklusive OB och korrigerad premie, utan färdtid, sjuklön, semesterutbetalning eller ATK-uttag. Frånvaro kan påverka underlaget.</small><h3>Pension per arbetsmånad</h3>';
+ if(p){
+ let job=rows.reduce((t,r,i)=>t+(s.slips[r.m]?.job??(s.saflo?p.job[i]:0)),0);
+ main+=line('Inkomstpension',kr(p.basic))+line('Premiepension',kr(p.fund))+line(s.saflo?'Tjänstepension · SAF-LO¹':'Tjänstepension · ifylld',kr(job))+
+ '<div class="tile">'+line('Uppskattat pensionsintjänande',kr(p.basic+p.fund+job))+'</div>'+
+ '<p class="sub">Pensionsrätter och premier för året. Visar varken din framtida månadsutbetalning eller ditt totala pensionskapital.</p>'+
+ (g<p.min?'<p>Allmän pension beräknas när årsinkomsten når '+kr(p.min)+'.</p>':'')+
+ '<small>Beräknat på lön som registrerats. Övriga inkomster, extra premier och avgifter saknas. Öppna beräkningen nedan för detaljer.</small>'
+ }else main+='<small>Beräkningsgränser saknas för det här året.</small>';
+ let bars='<h3>Lön månad för månad</h3><small>Tryck på en månad för att fylla i lönespecen.</small>'+rows.map((r,i)=>'<button class="period" data-month="'+r.m+'"><div style="display:flex;justify-content:space-between"><span>'+months[i]+'</span><strong>'+(r.source==='Saknas'?'＋ Lägg till':kr(r.gross))+'</strong></div><div class="bar"><div class="fill" style="width:'+100*r.gross/top+'%"></div></div><small>'+r.source+(r.source==='Saknas'?'':' · '+kr(r.net)+' netto')+'</small></button>').join('');
+ if(main+bars!==annualHTML){$('totals').innerHTML=main;$('bars').innerHTML=bars;annualHTML=main+bars}
+ $('method').textContent=p?'Allmän pension uppskattas som 16 % och 2,5 % av cirka 93 % av lönen upp till årstaket. ¹ SAF-LO är ett antagande. Beräkningen använder 4,5 % upp till '+kr(p.limit)+' per månad och 30 % över. Belopp du själv fyller i ersätter uppskattningen.':'';
+}
+let selectedMonth;
+function showSlip(m){
+ selectedMonth=m;const r=s.slips[m]||{};
+ $('payMonth').value=r.pay?monthKey(r.pay):'';
+ $('slipTitle').textContent=months[Number(m.slice(5))-1]+' '+m.slice(0,4);
+ $('slipFields').innerHTML=Object.entries(fieldsSlip).map(([k,name])=>'<label>'+name+(k==='gross'?' *':'')+'<input type="number" step="any" min="0" inputmode="decimal" id="sl_'+k+'" value="'+(r[k]??'')+'"></label>').join('');
+ $('removeSlip').hidden=!s.slips[m];$('slip').showModal();$('slip').scrollTop=0
+}
+$('bars').onclick=e=>{let b=e.target.closest('[data-month]');if(b)showSlip(b.dataset.month)};
+$('saveSlip').onclick=()=>{
+ let r={};for(let k of Object.keys(fieldsSlip)){let el=$('sl_'+k);if(el.validity.badInput||+el.value<0)return alert('Kontrollera beloppen.');if(el.value!=='')r[k]=Number(el.value)}
+ if(r.gross==null)return alert('Fyll i bruttolönen för månaden.');
+ if($('payMonth').value)r.pay=Number($('payMonth').value.replace('-',''));
+ s.slips[selectedMonth]=r;if(save())$('slip').close();render()
+};
+$('removeSlip').onclick=()=>{if(confirm('Ta bort månadens manuella uppgifter? Arbetspassen finns kvar.')){delete s.slips[selectedMonth];if(save())$('slip').close();render()}};
+$('exitSlip').onclick=()=>$('slip').close();
+function years(){
+ let y=Number(current.slice(0,4));$('yselect').innerHTML=Array.from({length:Math.max(1,y-2024)},(_,i)=>'<option>'+(y-i)+'</option>').join('');
+ $('yselect').value=y;$('yselect').onchange=render
+}
+years();bind('saflo');
+
+render();setInterval(render,1000);
+}
+async function lockApp(){
+ document.querySelectorAll('dialog[open]').forEach(x=>x.close());
+ $('inside').hidden=true;opened=false;await pending;location.reload()
+}
+$('enter').onclick=unlock;
+$('gate').onkeydown=e=>{if(e.key==='Enter'&&!$('enter').disabled)unlock()};
+$('lock').onclick=lockApp;
+let lastTouch=Date.now(),hiddenSince=null;
+function timeoutCheck(){if(opened&&(Date.now()-lastTouch>=300000||(hiddenSince&&Date.now()-hiddenSince>=60000)))lockApp()}
+for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,()=>{timeoutCheck();lastTouch=Date.now()},true);
+setInterval(timeoutCheck,5000);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&opened){document.body.style.visibility='hidden';hiddenSince=Date.now()}else{timeoutCheck();hiddenSince=null;document.body.style.visibility=''}
+});
+window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+try{gate()}catch{$('problem').textContent='Lagring är blockerad.';$('enter').disabled=true}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>notice('Offlinefunktionen kunde inte aktiveras.'));
