@@ -58,7 +58,12 @@ function rebuild(){
  s.segments=s.shifts.flatMap(p=>paid(p,p.b??p.a));s.breaks=s.shifts.flatMap(p=>p.rest.filter(r=>r[1]!==null))
 }
 function data(){return JSON.stringify({...s,active:null,paused:null,segments:[],breaks:[]})}
-const vault='lk-private-4',encode=new TextEncoder(),decode=new TextDecoder();
+function download(name,body,type){
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+const original='lk-private-4',second=original+'-second',preferred=original+'-selected';
+let vault=original;
+const encode=new TextEncoder(),decode=new TextDecoder();
 let secret,salt,packet,undoValue,archive=null,pending=Promise.resolve(),busy=0,opened=false;
 const bytes=n=>crypto.getRandomValues(new Uint8Array(n));
 function b64(arr){let out='';for(let i=0;i<arr.length;i+=8192)out+=String.fromCharCode(...arr.subarray(i,i+8192));return btoa(out)}
@@ -94,9 +99,33 @@ function save(){
  return true
  }catch(e){notice(e.message);s=migrate(JSON.parse(raw));rebuild();return false}
 }
-const sources=[key,old,previous],legacy=()=>sources.map(k=>localStorage.getItem(k));
+const sources=[key,old,previous],legacy=()=>sources.map(k=>vault===original?localStorage.getItem(k):null);
+function showPasswords(){
+ const type=$('showPass').checked?'text':'password';
+ $('pass').type=type;$('again').type=type
+}
+$('showPass').onchange=showPasswords;
+$('switchProfile').onclick=()=>{
+ if($('enter').disabled||opened)return;
+ vault=vault===original?second:original;
+ $('pass').value=$('again').value=$('problem').textContent='';
+ $('showPass').checked=false;showPasswords();gate()
+};
+$('saveLocked').onclick=()=>{
+ const box=localStorage.getItem(vault);
+ if(!box||opened)return;
+ download('Loneklocka-'+(vault===original?'original':'ny')+'-'+dk(Date.now())+'.json',box,'application/json');
+ $('problem').textContent='Kontrollera att kopian sparats i Filer. Du behöver profilens lösenfras för att läsa den.'
+};
 function gate(){
  packet=localStorage.getItem(vault);
+ const alt=vault===second,hasSecond=!!localStorage.getItem(second);
+ $('options').hidden=!packet&&!alt&&!hasSecond;
+ $('setupHint').hidden=!!packet;
+ $('saveLocked').hidden=!packet;
+ $('profile').textContent=alt?'Ny profil':hasSecond?'Ursprunglig profil':'';
+ $('switchProfile').textContent=alt?'Till ursprunglig profil':hasSecond?'Till ny profil':'Glömt lösenfrasen? Skapa ny profil';
+ $('explain').textContent=alt?'Din ursprungliga profil finns kvar. Du kan byta tillbaka på låsskärmen.':'Kopian är låst med din gamla lösenfras. En ny profil börjar tom och lämnar originalet kvar.';
  $('againBox').hidden=!!packet;
  $('pass').autocomplete=packet?'current-password':'new-password';
  $('enter').textContent=packet?'Lås upp':'Skapa applås';
@@ -105,15 +134,21 @@ function gate(){
  'Välj minst 12 tecken. Spara lösenfrasen på ett säkert ställe. Den kan inte återställas.'
 }
 async function unlock(){
+ if($('enter').disabled||opened)return;
+ let decoded=false;
+ $('switchProfile').disabled=true;
  $('enter').disabled=true;$('problem').textContent='';
  try{
  const pass=$('pass').value;
+ if(!pass){$('problem').textContent='Skriv din lösenfras först.';return}
+ s=blank();undoValue=null;archive=null;secret=null;
  if(packet){
  const p=JSON.parse(packet);salt=un64(p.salt);secret=await derive(pass,salt);
- const state=await readPacket(p,secret);s=migrate(JSON.parse(state.current));undoValue=state.undo;archive=state.archive;
+ const state=await readPacket(p,secret);decoded=true;s=migrate(JSON.parse(state.current));undoValue=state.undo;archive=state.archive;
  check(packet===localStorage.getItem(vault))
  }else{
  if(pass.length<12||pass!==$('again').value){$('problem').textContent='Ange samma lösenfras två gånger, minst 12 tecken.';return}
+ if(vault===second&&(!localStorage.getItem(original)||localStorage.getItem(second)!==null))throw Error();
  const a=legacy(),src=a[0]??a[1]??a[2];
  if(src)s=migrate(JSON.parse(src));
  undoValue=a[2];archive=a[0]&&a[1]?a[1]:null;
@@ -125,12 +160,16 @@ async function unlock(){
  check(localStorage.getItem(vault)===box);
  sources.forEach((k,i)=>{if(a[i]!=null&&localStorage.getItem(k)===a[i])localStorage.removeItem(k)})
  }
+ decoded=true;
  $('pass').value=$('again').value='';
+ $('showPass').checked=false;showPasswords();
+ try{localStorage.setItem(preferred,vault)}catch{}
+ lastTouch=Date.now();
  raw=data();startApp();opened=true;$('gate').hidden=true;$('inside').hidden=false;
  if(!s.base)notice('Ange lön, OB, skatt och övriga villkor i Inställningar innan du räknar.');
  if(legacy().some(Boolean))notice('Äldre okrypterade uppgifter finns kvar. Stäng äldre versioner och kontrollera historiken.');
- }catch(e){$('problem').textContent=packet?'Kunde inte öppna. Kontrollera lösenfrasen och ladda om vid behov.':'Kunde inte flytta uppgifterna. Kontrollera lagring och andra flikar.'}
- finally{$('enter').disabled=false}
+ }catch(e){$('problem').textContent=decoded?'Lösenfrasen stämmer men appen kunde inte läsa historiken. Spara en krypterad kopia och ladda om.':packet?'Kunde inte öppna. Kontrollera lösenfrasen och ladda om vid behov.':'Kunde inte flytta uppgifterna. Kontrollera lagring och andra flikar.'}
+ finally{$('enter').disabled=false;$('switchProfile').disabled=false}
 }
 function startApp(){
 rebuild();
@@ -271,9 +310,6 @@ function finish(n,d,m,seg,mg,mo,me,done,remain,am,pm,avg){
  $('assumptions').textContent='Prognosen räknar med '+s.share+' % eftermiddag, '+s.breakmins+' min rast och vardags-OB. Rasten fördelas över skiftet.';
  $('monthdata').innerHTML+=line('Betald OB-tid',fmt(mo.obms))+line('Skattepliktig bilersättning',kr(me.car))+line('Timmar kvar till målet',sv(remain)+' h')+line('Snitt per arbetstimme utan resor',done?kr(mo.gross/done,2):'–');
  if(!$('history').hidden)historyView(n)
-}
-function download(name,body,type){
- let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type}));a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
 }
 $('csv').onclick=()=>{if(!confirm('CSV-filen innehåller okrypterade uppgifter. Vill du exportera den?'))return;
  let m=$('histmonth').value,rows=records(m,Date.now()).reverse().map(r=>[r.d,...[h(r.ms),h(r.restms),h(r.obms),r.ob,s.days[r.d]?.miles??0,r.free,r.car,r.travel,r.g,r.total,...amounts(r.g-r.car-r.travel,r.travel)].map(v=>v.toFixed(2).replace('.',','))].join(';'));
@@ -419,5 +455,5 @@ document.addEventListener('visibilitychange',()=>{
  if(document.hidden&&opened){document.body.style.visibility='hidden';hiddenSince=Date.now()}else{timeoutCheck();hiddenSince=null;document.body.style.visibility=''}
 });
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
-try{gate()}catch{$('problem').textContent='Lagring är blockerad.';$('enter').disabled=true}
+try{if(localStorage.getItem(second)&&(localStorage.getItem(preferred)===second||!localStorage.getItem(original)))vault=second;gate()}catch{$('problem').textContent='Lagring är blockerad.';$('enter').disabled=true}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>notice('Offlinefunktionen kunde inte aktiveras.'));
