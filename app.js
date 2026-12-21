@@ -391,6 +391,7 @@ for(const button of subButtons)button.onclick=()=>{
 };
 function shiftInfo(a,b){let start=mins(a),end=mins(b);if(end<start)end+=1440;let duration=end-start,ob=0;for(let m=start;m<end;m++)if(weekdayob(m%1440))ob++;let paid=Math.max(0,duration-s.breakmins)/60;return {paid,ob:duration?paid*ob/duration:0}}
 function render(){let n=Date.now(),d=dk(n),m=d.slice(0,7),seg=all(n),{t,e,restMs,ended}=clockView(n,d,seg),mo=monthWork(seg,m),me=extras(m),k=type(n),running=s.active!==null,paused=s.paused!==null;if(d!==current){if(vacationYear(d)!==vacationYear(current))setupVacation(d);if(d.slice(0,4)!==current.slice(0,4))$('yselect').innerHTML='<option>'+d.slice(0,4)+'</option>'+$('yselect').innerHTML;current=d;$('histmonth').value=m}$('date').textContent=new Date(n).toLocaleDateString('sv-SE',{timeZone:'Europe/Stockholm',weekday:'long',day:'numeric',month:'long'});$('wall').textContent=new Date(n).toLocaleTimeString('sv-SE',{timeZone:'Europe/Stockholm'});$('status').textContent=running?'● ARBETAR LIVE':paused?'Ⅱ RAST':ended?'✓ AVSLUTAT PASS':'○ EJ INSTÄMPLAD';$('gross').textContent=kr(t.gross+e.car+e.travel+e.ot,2);$('net').textContent=kr(net(t.gross+e.car+e.travel+e.ot)+e.free,2);const ongoing=live(),recent=s.shifts.at(-1);
+ showPair(n);
  $('reopenShift').hidden=!!ongoing||!recent||recent.b>n||n-recent.b>86400000;
  $('timer').textContent=timer(ongoing?n-ongoing.a:t.ms);
  $('paidClock').hidden=!ongoing;
@@ -412,6 +413,27 @@ function punch(action){
  if(action==='stop')p.b=n
  }save();render()
 }
+function showPair(n){
+ const a=s.shifts.at(-2),b=s.shifts.at(-1),box=$('joinBox');
+ box.hidden=!a||a.b===null||b.a<a.b||b.a-a.b>86400000||n-(b.b??n)>86400000;
+ if(box.hidden){box.open=false;return}
+ const gap=b.a-a.b;
+ $('joinText').textContent=dk(a.a)+' kl. '+time(a.a)+' – '+dk(a.b)+' kl. '+time(a.b)+' och '+dk(b.a)+' kl. '+time(b.a)+' – '+(b.b===null?'pågår':time(b.b))+'. Sparade raster behålls.';
+ $('gapText').textContent=gap?'Mellanrum '+timer(gap)+'. Hur ska tiden räknas?':'Passen ligger direkt efter varandra.';
+ $('joinWork').textContent=gap?'Jag jobbade mellan passen':'Slå ihop passen';
+ $('joinRest').hidden=!gap
+}
+function joinPair(rest){
+ const a=s.shifts.at(-2),b=s.shifts.at(-1);
+ showPair(Date.now());if($('joinBox').hidden)return;
+ const extra=rest&&b.a>a.b?[[a.b,b.a]]:[];
+ if(!confirm($('joinText').textContent+'\nSlå ihop'+(b.a>a.b?' med '+timer(b.a-a.b)+(rest?' rast':' arbete'):'')+'? '+(b.b===null?'Klockan fortsätter gå.':'Passet förblir avslutat.')))return;
+ s.shifts.splice(-2,2,{a:a.a,b:b.b,rest:[...a.rest,...extra,...b.rest]});
+ hideRest();$('joinBox').open=false;calendarMode=false;
+ save();render()
+}
+$('joinWork').onclick=()=>joinPair(false);
+$('joinRest').onclick=()=>joinPair(true);
 $('reopenShift').onclick=()=>{
  const p=s.shifts.at(-1);
  if(!p||live()||p.b>Date.now())return;
