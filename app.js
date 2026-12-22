@@ -569,14 +569,45 @@ function records(m,n){
  return {...r,...v,...e,g,total:net(g)+e.free,restms:calc(r.rest,r.d).ms}
  })
 }
+// Calendar rows still drive monthly totals and CSV. Render each shift once.
+function shiftCards(list,m,n){
+ const cards=new Map(),other=[];
+ for(const r of list){
+  for(const i of r.ids){
+   if(!cards.has(i)){
+    const p=s.shifts[i],v=calc(paid(p,n),m);
+    cards.set(i,{p,i,v,total:net(v.gross),buttons:[]})
+   }
+  }
+  const day=s.days[r.d],btn='<button class="full" data-day="'+r.d+'">Resor och övertid · '+r.d.slice(8)+'/'+Number(r.d.slice(5,7))+' · '+sv(day?.miles??0)+' mil · '+sv(day?.ot??0)+' h ›</button>';
+  const extra=net(r.car+r.travel+r.ot)+r.free;
+  if(r.ids.length===1){
+   const c=cards.get(r.ids[0]);c.total+=extra;
+   if(dk(c.p.a)===r.d||!dk(c.p.a).startsWith(m))c.buttons.push(btn);
+   else if(day||extra)c.buttons.push('<details><summary>Tillägg efter midnatt</summary>'+btn+'</details>');
+   else c.buttons.push('<details><summary>Lägg till resa eller övertid efter midnatt</summary>'+btn+'</details>')
+  }else if(r.ids.length||day){
+   other.push('<div class="panel">'+line('Dagstillägg '+r.d,kr(extra)+' netto')+btn+'</div>')
+  }
+ }
+ const html=[...cards.values()].sort((a,b)=>b.p.a-a.p.a).map(({p,i,v,total,buttons})=>{
+  const start=dk(p.a),end=dk(p.b??n),cross=start!==end;
+  const title=start+(cross?' → '+end:'');
+  const label=p.b===null?'Pågår':time(p.b);
+  return '<div class="panel"><strong>'+title+'</strong>'+
+   (start.slice(0,7)!==end.slice(0,7)?'<small> · Beloppen och tiden gäller vald månad</small>':'')+
+   line(fmt(v.ms)+' · OB '+kr(v.ob),kr(total)+' netto')+
+   '<button class="period" data-i="'+i+'">'+time(p.a)+' – '+label+'<small>'+p.rest.length+(p.rest.length===1?' rast':' raster')+' · Ändra pass ›</small></button>'+buttons.join('')+'</div>'
+ }).join('');
+ return {count:cards.size,html:html+other.join('')}
+}
 let hist='';
 function historyView(n){
  let m=$('histmonth').value;if(!m)return;
- let list=records(m,n),sum=list.reduce((v,r)=>v+r.ms,0);
+ let list=records(m,n),view=shiftCards(list,m,n),sum=list.reduce((v,r)=>v+r.ms,0);
  const report=s.reports[m];
  const total=report?monthSummary(m,all(n)):null;
- let html=(report?'<h3>Totalt med Epiforest</h3>'+line(sv(total.hours)+' h',kr(total.net)+' netto')+'<small>'+total.source+' · '+report.until.replace('T',' kl. ')+' · Exporten innehåller endast enskilda pass.</small><button class="full" data-revise>Ändra tidsgräns</button><button class="full" data-remove-report>Ta bort tidrapport</button><h3>Enskilda pass</h3>':'')+line(fmt(sum)+' · '+list.filter(r=>r.ms).length+' arbetsdagar',kr(list.reduce((v,r)=>v+r.total,0))+' netto')+list.map(r=>'<div class="panel"><strong>'+r.d+'</strong>'+line(fmt(r.ms)+' · OB '+kr(r.ob),kr(r.total)+' netto')+r.ids.map(i=>{
- let p=s.shifts[i];return '<button class="period" data-i="'+i+'">'+time(p.a)+' – '+(p.b===null?'Pågår':time(p.b)+(dk(p.b)!==dk(p.a)?' · '+dk(p.b):''))+'<small>'+p.rest.length+' raster · Ändra pass ›</small></button>'}).join('')+'<button class="full" data-day="'+r.d+'">Resor och övertid · '+sv(s.days[r.d]?.miles??0)+' mil · '+sv(s.days[r.d]?.ot??0)+' h övertid ›</button></div>').join('');
+ let html=(report?'<h3>Totalt med Epiforest</h3>'+line(sv(total.hours)+' h',kr(total.net)+' netto')+'<small>'+total.source+' · '+report.until.replace('T',' kl. ')+' · Exporten innehåller endast enskilda pass.</small><button class="full" data-revise>Ändra tidsgräns</button><button class="full" data-remove-report>Ta bort tidrapport</button><h3>Enskilda pass</h3>':'')+line(fmt(sum)+' · '+view.count+' pass',kr(list.reduce((v,r)=>v+r.total,0))+' netto')+view.html;
  if(hist!==html){$('histlist').innerHTML=html;hist=html}
 }
 $('histlist').onclick=e=>{let b=e.target.closest('button');if(b?.hasAttribute('data-revise'))return editReport($('histmonth').value,s.reports[$('histmonth').value]);
